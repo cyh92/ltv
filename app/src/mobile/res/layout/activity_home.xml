@@ -35,7 +35,14 @@
          (3) 高度落点（覆盖生效后）：6（顶）+20（图标）+2（间距）+16（汉字行高）
          +4（底）= 48dp，占屏高 6.2%，与参考图比例一致；仍是 wrap_content，
          不定死高度（0.1.132 的 46dp 裁汉字教训）。
-         选中变色见 selector_nav.xml（0.1.136 改）。底边距 35dp 不动。 -->
+         选中变色见 selector_nav.xml（0.1.136 改）。底边距 35dp 不动。
+         0.1.137（xu 验 0.1.136 的反馈，2026-11-29 07:33：颜色对了、宽度对了，
+         但高度仍不对——药丸 161px 占屏高 7.9%，参考图 127px/6.2%）：0.1.136 的
+         layout 覆盖没生效（文件在仓库里且内容对，但汉字下留白仍有 60px =
+         16dp + itemPaddingBottom 4dp，说明那 16dp 还在），改用代码：
+         HomeActivity 里 navigation.post{ } 后把每个 item 的 labelGroup
+         paddingBottom 归零；itemPaddingBottom 4dp → 7dp（去掉 16dp 后约
+         120px，再加 3dp 落在参考图 127px 附近）。layout 覆盖文件留在包里不动。 -->
     <com.google.android.material.bottomnavigation.BottomNavigationView
         android:id="@+id/navigation"
         android:layout_width="match_parent"
@@ -53,7 +60,7 @@
         app:itemTextAppearanceActive="@style/TextAppearance.Zhulong.NavLabel"
         app:itemTextAppearanceInactive="@style/TextAppearance.Zhulong.NavLabel"
         app:activeIndicatorLabelPadding="2dp"
-        app:itemPaddingBottom="4dp"
+        app:itemPaddingBottom="7dp"
         app:itemPaddingTop="6dp"
         app:labelVisibilityMode="labeled"
         app:menu="@menu/menu_nav"/>

@@ -8,6 +8,7 @@ import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.MenuItem;
 import android.view.View;
+import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
 import androidx.core.content.pm.ShortcutInfoCompat;
@@ -118,6 +119,19 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         // app:itemActiveIndicatorEnabled 这个 XML 属性（只有这个 Java 方法），所以在这里调；
         // layout 里的 app:itemActiveIndicatorStyle 也一并去掉了。
         mBinding.navigation.setItemActiveIndicatorEnabled(false);
+        // 0.1.137：去掉底部药丸里汉字下面的 16dp 留白。MDC 1.14 的 item 布局
+        // design_bottom_navigation_item.xml 里 labelGroup（BaselineLayout）自带
+        // android:paddingBottom="@dimen/m3_bottom_nav_item_padding_bottom"（=16dp），
+        // 0.1.136 把这份布局覆盖进 app 没生效（实测 0.1.136 药丸仍 161px，汉字下留白
+        // 仍有 60px = 16dp + itemPaddingBottom 4dp），所以改用代码在布局完成后直接
+        // 把每个 item 里 labelGroup 的 paddingBottom 归零。只改这一个 padding。
+        // 注意：MDC 的 setChecked → setLayoutConfigurationIconAndLabel →
+        // updateViewPaddingBottom(labelGroup, itemPaddingBottom) 理论上会在点菜单时
+        // 把 labelGroup 的 padding 重置回 itemPaddingBottom 字段值；但实测 0.1.135/
+        // 0.1.136 两版录屏里药丸高度在点菜单前后不变，说明这条重置链在本 app 里没走到，
+        // 所以 post() 里归零后能保持；若 0.1.137 实测点菜单后药丸又变高，说明重置链
+        // 走了，到时再补救（比如每次布局后都重归零）。
+        mBinding.navigation.post(this::removeNavLabelBottomPadding);
         setWindowInsets();
         initFragment(savedInstanceState);
         // 0.1.123：启动时不再自动检查应用版本、不弹升级提示；只保留一次性的运行模块更新检查。
@@ -182,6 +196,25 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
             return insets;
         });
+    }
+
+    // 0.1.137：把底部药丸每个 item 里 labelGroup（BaselineLayout）的 paddingBottom 归零。
+    // navigation 的第一个子 View 是 NavigationBarMenuView，里面装着 3 个 NavigationBarItemView；
+    // 每个 item 里用 MDC 的 id navigation_bar_item_labels_group 找到 labelGroup，只改它的
+    // paddingBottom，别的不动（paddingLeft/Top/Right 原样保留）。找不到就跳过，不抛异常。
+    private void removeNavLabelBottomPadding() {
+        if (mBinding.navigation.getChildCount() == 0) return;
+        View menuView = mBinding.navigation.getChildAt(0);
+        if (!(menuView instanceof ViewGroup)) return;
+        ViewGroup menuGroup = (ViewGroup) menuView;
+        for (int i = 0; i < menuGroup.getChildCount(); i++) {
+            View item = menuGroup.getChildAt(i);
+            if (item == null) continue;
+            View labelGroup = item.findViewById(com.google.android.material.R.id.navigation_bar_item_labels_group);
+            if (labelGroup != null) {
+                labelGroup.setPadding(labelGroup.getPaddingLeft(), labelGroup.getPaddingTop(), labelGroup.getPaddingRight(), 0);
+            }
+        }
     }
 
     private void checkPermission() {
