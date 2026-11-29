@@ -212,6 +212,34 @@ public class ConfigManager {
     }
 
     /**
+     * 0.1.143：预加载——启动后在后台把其他在线接口的配置 JSON 提前拉进缓存，
+     * 第一次切过去时直接命中缓存，省掉现拉配置的几秒。只拉配置 JSON（进 ConfigJsonCache），
+     * 不碰当前接口、不改单例状态；单个接口拉失败不影响其他。本地文件夹/文件接口不用拉
+     * （没有在线配置可拉）。只跑一次（进程内）；先睡 5 秒，等当前接口加载完再开始，
+     * 免得抢慢 VPN 的带宽。必须在后台线程调（里面有 sleep + 联网）。
+     */
+    private static volatile boolean preloaded = false;
+
+    public static void preloadOtherInterfaces() {
+        if (preloaded) return;
+        preloaded = true;
+        try {
+            Thread.sleep(5000);
+        } catch (InterruptedException ignored) {
+        }
+        String activeId = getActiveId();
+        for (Sub sub : getSubs(TAB_VOD)) {
+            try {
+                if (!sub.enabled) continue;
+                if (!sub.isInterface()) continue;
+                if (sub.id != null && sub.id.equals(activeId)) continue;
+                VodConfig.preloadConfig(sub.getConfigUrl());
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /**
      * 0.1.127：记下当前本地接口上次选的首页源（用户亲手选源时调）。只对文件夹 / 单文件
      * 接口记，在线接口不记、不改在线接口的行为（在线接口切过去仍按 0.1.97 的 resetHome
      * 逻辑走第一个源）。没有当前接口、或当前不是本地接口时什么都不做。

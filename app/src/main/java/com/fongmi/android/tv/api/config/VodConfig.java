@@ -274,6 +274,20 @@ public class VodConfig extends BaseConfig {
     }
 
     /**
+     * 0.1.143：预加载——后台提前把指定接口的配置 JSON 拉进缓存（ConfigJsonCache），
+     * 切过去时直接命中缓存，不用现拉。只做拉取 + 写缓存，不碰单例状态、不改当前接口。
+     * 本地文件不拉（读盘本来就快）。失败静默（切过去时再走正常加载）。
+     */
+    public static void preloadConfig(String url) {
+        try {
+            if (TextUtils.isEmpty(url)) return;
+            if (isLocalFile(url)) return;
+            getConfigJson(url);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
      * 0.1.108：同一个配置的不同对象（Room 每次查库都新建实例）要认作同一个接口，
      * 用 URL + 类型判等，不用引用相等，也不用 id（未入库的配置 id 都是 0 会误判）。
      */

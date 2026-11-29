@@ -22,6 +22,7 @@ import com.fongmi.android.tv.player.mpv.MpvUtil;
 import com.fongmi.android.tv.receiver.RuntimeReceiver;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.dialog.SpiderDialog;
+import com.fongmi.android.tv.utils.ConfigManager;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.RuntimeInstaller;
 import com.fongmi.hook.Hook;
@@ -137,6 +138,9 @@ public class App extends Application implements Application.ActivityLifecycleCal
         // Python 还差约 11 秒才起好，首页请求的 30 秒超时预算被 Python 启动吃掉，慢 VPN
         // 下直接超时变空白。预热失败静默（warmupPython 已 catch Throwable），不影响启动。
         Task.execute(() -> BaseLoader.get().warmupPython());
+        // 0.1.143：接口预加载——后台提前把其他在线接口的配置拉进缓存，第一次切过去
+        // 不用现拉。只跑一次、只拉配置 JSON，不碰当前接口；失败静默。
+        Task.execute(() -> ConfigManager.preloadOtherInterfaces());
         Notify.createChannel();
         registerActivityLifecycleCallbacks(this);
     }

@@ -52,6 +52,9 @@ public class ScriptManager {
     }
 
     private void save(List<String> folders) {
+        // 0.1.143：文件夹登记变了，扫描缓存作废，下次扫重新算。
+        cachedFingerprint = null;
+        cachedSites = null;
         Prefers.put(KEY, App.gson().toJson(folders));
     }
 
@@ -80,6 +83,9 @@ public class ScriptManager {
     }
 
     private void saveFiles(List<String> files) {
+        // 0.1.143：单独文件登记变了，扫描缓存作废，下次扫重新算。
+        cachedFingerprint = null;
+        cachedSites = null;
         Prefers.put(KEY_FILES, App.gson().toJson(files));
     }
 
@@ -111,10 +117,40 @@ public class ScriptManager {
         }
     }
 
-    public List<Site> scan() {
+    // 0.1.143：文件夹扫描结果缓存。每次切接口/加载配置都重扫文件夹（130 个文件逐个建 Site），
+    // 文件没变时直接返回上次的结果，不再重复建 Site。指纹 = 文件夹清单 + 单独文件清单 +
+    // 每个文件（路径 + 修改时间 + 大小），文件增删改都会让指纹变掉、重新扫。
+    private volatile List<Site> cachedSites;
+    private volatile String cachedFingerprint;
+
+    public synchronized List<Site> scan() {
+        List<File> files = scanFiles();
+        String fingerprint = fingerprint(files);
+        if (fingerprint != null && fingerprint.equals(cachedFingerprint) && cachedSites != null) {
+            return new ArrayList<>(cachedSites);
+        }
+        List<Site> sites = buildSites(files);
+        cachedFingerprint = fingerprint;
+        cachedSites = new ArrayList<>(sites);
+        return sites;
+    }
+
+    private String fingerprint(List<File> files) {
+        try {
+            StringBuilder sb = new StringBuilder();
+            for (String folder : getFolders()) sb.append(folder).append('\n');
+            for (String path : getFiles()) sb.append(path).append('\n');
+            for (File file : files) sb.append(file.getAbsolutePath()).append('|').append(file.lastModified()).append('|').append(file.length()).append('\n');
+            return sb.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private List<Site> buildSites(List<File> files) {
         List<Site> sites = new ArrayList<>();
         Set<String> keys = new HashSet<>();
-        for (File file : scanFiles()) {
+        for (File file : files) {
             String name = file.getName();
             String base = name.substring(0, name.lastIndexOf('.'));
             String key = "script_" + base;
