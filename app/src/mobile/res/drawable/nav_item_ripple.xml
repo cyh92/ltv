@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 0.1.140：药丸里每个菜单的点按涟漪，带 24dp 圆角 mask——点按时是胶囊形，不是圆圈。
+     原来 MDC 的 item 背景（mtrl_navigation_bar_item_background.xml）是没有 mask 的
+     <ripple>，点按是无边界圆形涟漪，xu 录屏里点首页时图标后面就是一个灰色圆圈。
+     mask 的圆角 24dp ≈ item 高度（约 48dp）的一半，涟漪被裁成胶囊形。 -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="?attr/colorControlHighlight">
+    <item android:id="@android:id/mask">
+        <shape android:shape="rectangle">
+            <corners android:radius="24dp" />
+            <solid android:color="@android:color/white" />
+        </shape>
+    </item>
+</ripple>

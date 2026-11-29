@@ -1,65 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
 <RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent">
     <androidx.fragment.app.FragmentContainerView
         android:id="@+id/container"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
-    <!-- 0.1.135：底部药丸按 xu 新参考图（1000247835_86_0f1k.jpg，930x2048）重做，
-         仍只留 首页/直播/我的 3 个菜单。
-         参考图实测（约 2.2 图像 px = 1dp）：药丸 x 85–845（宽 760px，占屏宽 81.7%，
-         边距各约 85px）、y 1843–1970（高约 127px ≈ 58dp）、底边距约 78px ≈ 35dp；
-         图标约 44–53x38–48px（≈20dp）、汉字约 48–51x22–24px（≈11sp）。
-         0.1.135 落点：边距 39dp、底边距 35dp、图标 20dp、汉字接上已有的
-         TextAppearance.Zhulong.NavLabel（11sp）、图标-汉字间距
-         app:activeIndicatorLabelPadding="2dp"、itemPaddingTop 8dp、itemPaddingBottom 7dp。
-         选中态：图标后面的小药丸底色已关掉（HomeActivity.setItemActiveIndicatorEnabled(false)，
-         MDC 1.14 没有这个 XML 属性，只有 Java 方法）。
-         0.1.136（xu 验 0.1.135 的反馈，2026-11-28 23:48：药丸上下距离严格按第一张图做，
-         点击菜单没变颜色；加载源问题后做，这版不动）：
-         (1) 药丸太高：0.1.135 录屏实测药丸 y 1337–1477、高 141px（屏 720x1584），
-         占屏高 8.9%，参考图是 6.2%；内容只占 y 1357–1420，图标上留白 20px、汉字下
-         留白 57px——多出来的约 16dp 全在汉字下面。查 MDC 1.14.0 源码 + AAR 布局：
-         item 的 labelGroup（BaselineLayout）在 design_bottom_navigation_item.xml 里
-         自带 android:paddingBottom="@dimen/m3_bottom_nav_item_padding_bottom"（=16dp），
-         两版实测的底部留白都符合“16dp + itemPaddingBottom”同时存在
-         （0.1.133：16+0，留白 42px；0.1.135：16+7，留白 57px），
-         所以 0.1.136 把这份 MDC 布局整个覆盖进 app（同名文件
-         design_bottom_navigation_item.xml，只把那行 paddingBottom 改成 0dp），
-         底部留白从此只由 app:itemPaddingBottom 控制。
-         (2) 药丸略窄：0.1.135 药丸 x 80–640、宽 561px，占屏宽 77.9%，参考图 81.7%；
-         边距 39dp 渲出来是屏宽的 11.1%，参考图边距占 9.14%——边距 39dp → 32dp
-         （32dp × 2.05px/dp ≈ 66px，目标边距 85/930×720 ≈ 66px）。
-         (3) 高度落点（覆盖生效后）：6（顶）+20（图标）+2（间距）+16（汉字行高）
-         +4（底）= 48dp，占屏高 6.2%，与参考图比例一致；仍是 wrap_content，
-         不定死高度（0.1.132 的 46dp 裁汉字教训）。
-         选中变色见 selector_nav.xml（0.1.136 改）。底边距 35dp 不动。
-         0.1.137（xu 验 0.1.136 的反馈，2026-11-29 07:33：颜色对了、宽度对了，
-         但高度仍不对——药丸 161px 占屏高 7.9%，参考图 127px/6.2%）：0.1.136 的
-         layout 覆盖没生效（文件在仓库里且内容对，但汉字下留白仍有 60px =
-         16dp + itemPaddingBottom 4dp，说明那 16dp 还在），改用代码：
-         HomeActivity 里 navigation.post{ } 后把每个 item 的 labelGroup
-         paddingBottom 归零；itemPaddingBottom 4dp → 7dp（去掉 16dp 后约
-         120px，再加 3dp 落在参考图 127px 附近）。layout 覆盖文件留在包里不动。
-         0.1.138（xu 验 0.1.137 的反馈，2026-11-29 08:55：透明度好了、上边也可以，
-         下边还是离汉字太远、左右留白也有点多）：0.1.137 只 post 一次归零没生效，
-         实测药丸 176px（同一方法量 0.1.136 是 170px），涨的 6px 正好等于
-         itemPaddingBottom 4dp→7dp 的增量——只有 itemPaddingBottom 起了作用，
-         labelGroup 那 16dp 还在。改法：(1) HomeActivity 给 navigation 加
-         OnLayoutChangeListener，每次布局都重归零（自愈），post() 保留，点菜单后
-         onNavigationItemSelected 里也再归零一次；(2) itemPaddingBottom 7dp → 2dp，
-         万一某次重置漏网，重置回的也只有 2dp；(3) 边距 32dp → 24dp，药丸再宽一点。
-         itemPaddingTop 保持 6dp（xu 说上边可以）。预期药丸约 176px → 约 130px，
-         汉字下留白约 71px → 约 25px，宽约 778px → 约 824px。
-         0.1.139（xu 2026-11-29 09:17 明确说：“我要改小呀，左右长度变小，就是缩小了”）：
-         0.1.138 把边距 32dp → 24dp（药丸变宽）方向改错了，xu 要药丸左右长度变小、
-         变窄。改法：边距 24dp → 56dp，药丸约 824px → 约 684px（约窄 12%，左右内侧
-         空隙也跟着收一点）。0.1.138 的底边修复（labelGroup 持久归零 +
-         itemPaddingBottom 2dp）保留不动；其余（顶 6dp、图标 20dp、汉字 11sp、间距
-         2dp、圆角 26dp、底边距 35dp、选中琥珀色、底色 alpha 0.92）全部不动。 -->
-    <com.google.android.material.bottomnavigation.BottomNavigationView
+    <!-- 0.1.140：药丸不再用 MDC 的 BottomNavigationView，改成自己画的 LinearLayout 胶囊。
+         根因（MDC 1.14.0 源码 + AAR 已核实，xu 问“和点击形状有没有关系”——有，是同一个根）：
+         药丸的胶囊形只是父容器的背景（shape_nav_pill），里面 3 个 item 是 MDC 的矩形
+         NavigationBarItemView，胶囊只在外面、里面还是 MDC 的矩形：
+         (1) 点击形状：每个 item 的背景是 mtrl_navigation_bar_item_background.xml，一个
+             没有 mask 的 <ripple>，点按时是无边界的圆形涟漪，不是胶囊形（xu 录屏里点首页时
+             图标后面就是一个灰色圆圈）。这里每个 item 改用 nav_item_ripple.xml（带 24dp
+             圆角 mask 的涟漪），点按就是胶囊形。
+         (2) 下边留白：labelGroup 的 16dp 早已被 app:itemPaddingBottom="2dp" 覆盖掉
+             （NavigationBarView→MenuView→ItemView.setItemPaddingBottom→refreshChecked→
+             setChecked→updateViewPaddingBottom，字段值就是 2dp），所以 0.1.136 的 layout
+             覆盖、0.1.137 的 post 一次、0.1.139 的监听归零修的都是已经不存在的 16dp；
+             真正多出来的约 25dp 是 MDC 的 item 自己量出来的高度（图标+两行汉字+内部边距，
+             content 顶对齐、多余的全沉到底边），外面改 padding 够不着它——这就是改了四遍
+             下边还下不去的原因。自己画：LinearLayout 直接定上下 padding（上 10dp、下
+             10dp，对称），高度只由内容+padding 定，没有 MDC 的内部量高。
+         切换逻辑不变：首页→mManager.change(0)、我的→mManager.change(1)、直播→开
+         LiveActivity（不选中）；change(position) 里 0/1 改选中态，其余只切 fragment。
+         3 个 item 起始 invisible（和原来 menu 里 android:visible="false" 一致），
+         配置加载完 onConfigEvent(COMMON) 调 setNavigation() 才显示。 -->
+    <LinearLayout
         android:id="@+id/navigation"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -68,16 +35,91 @@
         android:layout_marginEnd="56dp"
         android:layout_marginBottom="35dp"
         android:background="@drawable/shape_nav_pill"
-        android:minHeight="44dp"
-        app:elevation="8dp"
-        app:itemIconSize="20dp"
-        app:itemIconTint="@color/selector_nav"
-        app:itemTextColor="@color/selector_nav"
-        app:itemTextAppearanceActive="@style/TextAppearance.Zhulong.NavLabel"
-        app:itemTextAppearanceInactive="@style/TextAppearance.Zhulong.NavLabel"
-        app:activeIndicatorLabelPadding="2dp"
-        app:itemPaddingBottom="2dp"
-        app:itemPaddingTop="6dp"
-        app:labelVisibilityMode="labeled"
-        app:menu="@menu/menu_nav"/>
+        android:elevation="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingTop="10dp"
+        android:paddingBottom="10dp">
+
+        <LinearLayout
+            android:id="@+id/nav_item_vod"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/nav_item_ripple"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:visibility="invisible">
+
+            <ImageView
+                android:id="@+id/nav_icon_vod"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:src="@drawable/ic_nav_home" />
+
+            <TextView
+                android:id="@+id/nav_label_vod"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="@string/nav_vod"
+                android:textAppearance="@style/TextAppearance.Zhulong.NavLabel" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/nav_item_live"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/nav_item_ripple"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:visibility="invisible">
+
+            <ImageView
+                android:id="@+id/nav_icon_live"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:src="@drawable/ic_nav_live" />
+
+            <TextView
+                android:id="@+id/nav_label_live"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="@string/nav_live"
+                android:textAppearance="@style/TextAppearance.Zhulong.NavLabel" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/nav_item_setting"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/nav_item_ripple"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:visibility="invisible">
+
+            <ImageView
+                android:id="@+id/nav_icon_setting"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:src="@drawable/ic_nav_mine" />
+
+            <TextView
+                android:id="@+id/nav_label_setting"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="@string/nav_mine"
+                android:textAppearance="@style/TextAppearance.Zhulong.NavLabel" />
+        </LinearLayout>
+    </LinearLayout>
 </RelativeLayout>

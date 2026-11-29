@@ -3,14 +3,14 @@ package com.fongmi.android.tv.ui.activity;
 import android.app.PendingIntent;
 import android.app.SearchManager;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.os.Bundle;
 import android.text.TextUtils;
-import android.view.MenuItem;
 import android.view.View;
-import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.pm.ShortcutInfoCompat;
 import androidx.core.content.pm.ShortcutManagerCompat;
 import androidx.core.graphics.Insets;
@@ -55,15 +55,18 @@ import com.fongmi.android.tv.utils.PermissionUtil;
 import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Prefers;
+import com.google.android.material.color.MaterialColors;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.google.android.material.navigation.NavigationBarView;
 
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
-public class HomeActivity extends BaseActivity implements NavigationBarView.OnItemSelectedListener {
+public class HomeActivity extends BaseActivity {
 
     private static final String STATE_ACTION_HANDLED = "action_handled";
+
+    /** 0.1.140：药丸选中项（0=首页，1=我的），重建（换主题）时从 savedInstanceState 恢复。 */
+    private static final String STATE_NAV_SELECTED = "nav_selected";
 
     /** 0.1.127：第一次安装的“所有文件访问权限”提示弹过没有（只弹一次）。 */
     private static final String KEY_FILE_PERM_PROMPT = "file_perm_prompt_shown";
@@ -79,6 +82,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     private Intent pendingAction;
     private boolean actionReady;
     private int orientation;
+    private int selectedNav = 0;
 
     @Override
     protected ViewBinding getBinding() {
@@ -112,27 +116,8 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     protected void initView(Bundle savedInstanceState) {
         if (savedInstanceState == null || !savedInstanceState.getBoolean(STATE_ACTION_HANDLED)) pendingAction = getIntent();
         orientation = getResources().getConfiguration().orientation;
-        mBinding.navigation.setOnItemSelectedListener(this);
-        // 0.1.135：关掉选中项图标后面的小药丸底色（active indicator）。0.1.134 之前那个底色块是
-        // 纯琥珀色 shape_nav_indicator，琥珀图标叠在琥珀底色上根本看不清选中态；关掉后选中只变
-        // 琥珀色（图标+汉字都靠 selector_nav 变色），不再套底色块。MDC 1.14 没有
-        // app:itemActiveIndicatorEnabled 这个 XML 属性（只有这个 Java 方法），所以在这里调；
-        // layout 里的 app:itemActiveIndicatorStyle 也一并去掉了。
-        mBinding.navigation.setItemActiveIndicatorEnabled(false);
-        // 0.1.138：0.1.137 只 post 一次归零没生效——实测药丸反而从 170px 涨到 176px，
-        // 正好等于 itemPaddingBottom 4dp→7dp 的增量，说明 labelGroup 那 16dp 还在。
-        // MDC 1.14.0 源码已核实：setChecked → setLayoutConfigurationIconAndLabel →
-        // updateViewPaddingBottom(labelGroup, itemPaddingBottom) 会把 labelGroup 的
-        // padding 替换回字段值；这条重置链在本 app 里启动后还会再走——HomeActivity 的
-        // setNavigation()（配置加载完调 MenuItem.setVisible → presenter.updateMenuView
-        // → setCheckedItem → setChecked）和 change()（setSelectedItemId → setCheckedItem
-        // → setChecked）都在 post() 跑完之后才触发，任何一次都把归零 undo 掉。
-        // 所以改成持久自愈：给 navigation 加 OnLayoutChangeListener，每次布局变化都重归零
-        // （任何重置都以 setPadding 收尾，必触发布局，监听一定盖得住）；initView 里仍保留
-        // post() 调一次兜底；点菜单后也在 onNavigationItemSelected 里再调一次。
-        // 若 0.1.138 实测仍变高，下一步兜底是 onResume 里也重调一次。
-        mBinding.navigation.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> removeNavLabelBottomPadding());
-        mBinding.navigation.post(this::removeNavLabelBottomPadding);
+        // 0.1.140：药丸是自己画的 LinearLayout（activity_home.xml），不再用 MDC 的
+        // BottomNavigationView——点击监听在 initEvent() 里，选中态在 selectNav() 里。
         setWindowInsets();
         initFragment(savedInstanceState);
         // 0.1.123：启动时不再自动检查应用版本、不弹升级提示；只保留一次性的运行模块更新检查。
@@ -142,7 +127,10 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
 
     @Override
     protected void initEvent() {
-        mBinding.navigation.findViewById(R.id.live).setOnLongClickListener(this::addShortcut);
+        mBinding.navItemVod.setOnClickListener(v -> { selectNav(0); mManager.change(0); });
+        mBinding.navItemSetting.setOnClickListener(v -> { selectNav(1); mManager.change(1); });
+        mBinding.navItemLive.setOnClickListener(v -> openLive());
+        mBinding.navItemLive.setOnLongClickListener(this::addShortcut);
     }
 
     private void checkAction(Intent intent) {
@@ -169,6 +157,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     private void initFragment(Bundle savedInstanceState) {
         mManager = new FragmentStateManager(mBinding.container, getSupportFragmentManager(), this::createFragment);
         if (savedInstanceState == null) change(0);
+        else selectNav(savedInstanceState.getInt(STATE_NAV_SELECTED, 0));
     }
 
     private Fragment createFragment(int position) {
@@ -197,28 +186,6 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
             return insets;
         });
-    }
-
-    // 0.1.138：把底部药丸每个 item 里 labelGroup（BaselineLayout）的 paddingBottom 归零。
-    // navigation 的第一个子 View 是 NavigationBarMenuView，里面装着 3 个 NavigationBarItemView；
-    // 每个 item 里用 MDC 的 id navigation_bar_item_labels_group 找到 labelGroup，只改它的
-    // paddingBottom，别的不动（paddingLeft/Top/Right 原样保留）。找不到就跳过，不抛异常。
-    // 只在 paddingBottom 不是 0 时才调 setPadding——避免布局监听里反复触发布局（归零后
-    // setPadding 本身又会请求一次布局，无 guard 会多跑一轮；有 guard 时第二次进监听
-    // padding 已是 0，直接返回，不循环）。
-    private void removeNavLabelBottomPadding() {
-        if (mBinding.navigation.getChildCount() == 0) return;
-        View menuView = mBinding.navigation.getChildAt(0);
-        if (!(menuView instanceof ViewGroup)) return;
-        ViewGroup menuGroup = (ViewGroup) menuView;
-        for (int i = 0; i < menuGroup.getChildCount(); i++) {
-            View item = menuGroup.getChildAt(i);
-            if (item == null) continue;
-            View labelGroup = item.findViewById(com.google.android.material.R.id.navigation_bar_item_labels_group);
-            if (labelGroup != null && labelGroup.getPaddingBottom() != 0) {
-                labelGroup.setPadding(labelGroup.getPaddingLeft(), labelGroup.getPaddingTop(), labelGroup.getPaddingRight(), 0);
-            }
-        }
     }
 
     private void checkPermission() {
@@ -315,9 +282,11 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     }
 
     private void setNavigation() {
-        mBinding.navigation.getMenu().findItem(R.id.vod).setVisible(true);
-        mBinding.navigation.getMenu().findItem(R.id.setting).setVisible(true);
-        mBinding.navigation.getMenu().findItem(R.id.live).setVisible(true);
+        // 0.1.140：3 个 item 起始 invisible（和原来 menu 里 visible="false" 一致），
+        // 配置加载完（ConfigEvent COMMON）才显示。
+        mBinding.navItemVod.setVisibility(View.VISIBLE);
+        mBinding.navItemLive.setVisibility(View.VISIBLE);
+        mBinding.navItemSetting.setVisibility(View.VISIBLE);
     }
 
     private boolean openLive() {
@@ -333,9 +302,25 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     }
 
     public void change(int position) {
-        if (position == 0) mBinding.navigation.setSelectedItemId(R.id.vod);
-        else if (position == 1) mBinding.navigation.setSelectedItemId(R.id.setting);
+        if (position == 0) { selectNav(0); mManager.change(0); }
+        else if (position == 1) { selectNav(1); mManager.change(1); }
         else mManager.change(position);
+    }
+
+    /**
+     * 0.1.140：药丸选中态——选中项图标+汉字变琥珀色（live_selected #F1BB6C），其余变主题默认色。
+     * 直播项从不选中（点它开 LiveActivity，不切 fragment），所以只处理 0=首页、1=我的。
+     */
+    private void selectNav(int index) {
+        selectedNav = index;
+        int amber = ContextCompat.getColor(this, R.color.live_selected);
+        int normal = MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurface, 0xFF000000);
+        mBinding.navIconVod.setImageTintList(ColorStateList.valueOf(index == 0 ? amber : normal));
+        mBinding.navLabelVod.setTextColor(index == 0 ? amber : normal);
+        mBinding.navIconLive.setImageTintList(ColorStateList.valueOf(normal));
+        mBinding.navLabelLive.setTextColor(normal);
+        mBinding.navIconSetting.setImageTintList(ColorStateList.valueOf(index == 1 ? amber : normal));
+        mBinding.navLabelSetting.setTextColor(index == 1 ? amber : normal);
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
@@ -365,17 +350,6 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     }
 
     @Override
-    public boolean onNavigationItemSelected(@NonNull MenuItem item) {
-        // 0.1.138：点菜单会触发 MDC 的 setChecked → updateViewPaddingBottom，把 labelGroup
-        // 的 padding 重置回字段值；这里立即再归零一次（布局监听也会兜底，双保险）。
-        removeNavLabelBottomPadding();
-        if (item.getItemId() == R.id.setting) return mManager.change(1);
-        if (item.getItemId() == R.id.vod) return mManager.change(0);
-        if (item.getItemId() == R.id.live) return openLive();
-        return false;
-    }
-
-    @Override
     public void onConfigurationChanged(@NonNull Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         App.post(() -> checkOrientation(newConfig), 100);
@@ -384,6 +358,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     @Override
     protected void onSaveInstanceState(@NonNull Bundle outState) {
         outState.putBoolean(STATE_ACTION_HANDLED, pendingAction == null);
+        outState.putInt(STATE_NAV_SELECTED, selectedNav);
         super.onSaveInstanceState(outState);
     }
 
@@ -396,7 +371,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
 
     @Override
     protected void onBackInvoked() {
-        if (!mBinding.navigation.getMenu().findItem(R.id.vod).isVisible()) {
+        if (mBinding.navItemVod.getVisibility() != View.VISIBLE) {
             setNavigation();
         } else if (mManager.isVisible(4) || mManager.isVisible(5)) {
             change(2);
