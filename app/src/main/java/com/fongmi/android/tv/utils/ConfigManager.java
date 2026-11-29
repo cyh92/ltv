@@ -48,6 +48,8 @@ public class ConfigManager {
     private static final String KEY_ACTIVE = "config_active_iface";
     /** 0.1.127：每个本地接口上次选的首页源 key（iface_last_home_<subId> → site key），持久化，重启还在。 */
     private static final String KEY_LAST_HOME = "iface_last_home_";
+    /** 0.1.141：再按接口的稳定地址记一份（iface_last_home_link_<link> → site key，名字另记一份）。订阅的 id 是随机 UUID，订阅一旦被重建 id 就变了，UUID 那份就对不上；link 是文件夹/单文件的真实路径，重建也不变。 */
+    private static final String KEY_LAST_HOME_LINK = "iface_last_home_link_";
 
     public static class Sub {
         public String id;
@@ -215,10 +217,19 @@ public class ConfigManager {
      * 逻辑走第一个源）。没有当前接口、或当前不是本地接口时什么都不做。
      */
     public static void recordLastHomeSite(String siteKey) {
+        recordLastHomeSite(siteKey, null);
+    }
+
+    /** 0.1.141：记下当前本地接口上次选的首页源。UUID 和 link 各记一份（link 是稳定地址，订阅重建也不丢）；名字也记下来，key 对不上时还能按名字找回。 */
+    public static void recordLastHomeSite(String siteKey, String siteName) {
         Sub active = getActiveSub();
         if (active == null || !(active.isFolder() || active.isFile())) return;
         if (TextUtils.isEmpty(siteKey)) return;
         Prefers.put(KEY_LAST_HOME + active.id, siteKey);
+        if (!TextUtils.isEmpty(active.link)) {
+            Prefers.put(KEY_LAST_HOME_LINK + active.link, siteKey);
+            if (!TextUtils.isEmpty(siteName)) Prefers.put(KEY_LAST_HOME_LINK + active.link + "_name", siteName);
+        }
     }
 
     /** 0.1.127：取这个本地接口上次选的首页源 key，没有记录返回 null。 */
@@ -226,6 +237,20 @@ public class ConfigManager {
         if (TextUtils.isEmpty(subId)) return null;
         String key = Prefers.getString(KEY_LAST_HOME + subId, "");
         return TextUtils.isEmpty(key) ? null : key;
+    }
+
+    /** 0.1.141：按稳定地址取上次选的源 key，没有记录返回 null。 */
+    public static String getLastHomeSiteKeyByLink(String link) {
+        if (TextUtils.isEmpty(link)) return null;
+        String key = Prefers.getString(KEY_LAST_HOME_LINK + link, "");
+        return TextUtils.isEmpty(key) ? null : key;
+    }
+
+    /** 0.1.141：按稳定地址取上次选的源名字，没有记录返回 null。 */
+    public static String getLastHomeSiteNameByLink(String link) {
+        if (TextUtils.isEmpty(link)) return null;
+        String name = Prefers.getString(KEY_LAST_HOME_LINK + link + "_name", "");
+        return TextUtils.isEmpty(name) ? null : name;
     }
 
     public static void setActiveId(String id) {
@@ -310,12 +335,22 @@ public class ConfigManager {
         callback.success();
     }
 
-    /** 0.1.127：这个本地接口上次选的首页源（还在列表里才算）；没有记录或源已不在时回第一个。 */
+    /** 0.1.141：这个本地接口上次选的首页源（还在列表里才算）。按顺序试：① UUID 记的 key；② link 记的 key；③ link 记的名字（文件改名、key 变了时按名字找回）；④ 共享配置里存着的首页 key（切本地源时也会写进配置）。都对不上才回第一个。 */
     private static Site lastHomeSite(Sub sub, List<Site> sites) {
         if (sites.isEmpty()) return new Site();
         String key = getLastHomeSiteKey(sub.id);
+        if (key == null) key = getLastHomeSiteKeyByLink(sub.link);
         if (key != null) {
             for (Site site : sites) if (key.equals(site.getKey())) return site;
+        }
+        String name = getLastHomeSiteNameByLink(sub.link);
+        if (name != null) {
+            for (Site site : sites) if (name.equals(site.getName())) return site;
+        }
+        Config cfg = VodConfig.get().getConfig();
+        String cfgHome = cfg == null ? null : cfg.getHome();
+        if (!TextUtils.isEmpty(cfgHome)) {
+            for (Site site : sites) if (cfgHome.equals(site.getKey())) return site;
         }
         return sites.get(0);
     }

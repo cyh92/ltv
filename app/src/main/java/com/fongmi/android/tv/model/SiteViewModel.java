@@ -105,20 +105,19 @@ public class SiteViewModel extends ViewModel {
             for (ListenableFuture<?> old : homeFutures) old.cancel(true);
             homeFutures.clear();
         }
-        // 0.1.127：内存没命中时读磁盘缓存（上次的首页）。磁盘读放后台线程，不卡主线程；
-        // 读到先显示，后台拉新的到了再替换。只当内存里还没有新结果时才贴（putIfAbsent
-        // 原子判断：拉新先到了就不贴旧的，免得新结果被旧的盖回去）。
+        // 0.1.141：内存没命中时直接读磁盘缓存（上次的首页），同步读、当场贴。0.1.127 是
+        // 放后台线程读、读到再用世代号校验，但切接口/冷启动时 homeContent 会连调好几次，
+        // 世代号一变、线程池一忙，磁盘那份就被丢掉或超时，首页只剩转圈（文件夹切过去
+        // 13–17 秒才出内容就是这么来的）。磁盘文件是本地小 JSON，同步读只花几毫秒；
+        // 读到就先显示，后台拉新的到了再替换。
         if (cached == null) {
-            FluentFuture<Result> diskFuture = FluentFuture.from(Task.submit(() -> HomeResultCache.get(key), 5000));
-            synchronized (homeFutures) {
-                homeFutures.add(diskFuture);
+            try {
+                Result disk = HomeResultCache.get(key);
+                if (disk != null && isCurrentHome(home)) {
+                    if (homeCache.putIfAbsent(key, disk) == null) result.postValue(disk);
+                }
+            } catch (Exception ignored) {
             }
-            diskFuture.addCallback(Task.callback(disk -> {
-                removeHomeFuture(diskFuture);
-                if (disk == null) return;
-                if (epoch != homeEpoch.get() || !isCurrentHome(home)) return;
-                if (homeCache.putIfAbsent(key, disk) == null) result.postValue(disk);
-            }, error -> removeHomeFuture(diskFuture)), MoreExecutors.directExecutor());
         }
         FluentFuture<Result> future = FluentFuture.from(Task.submit(() -> {
             Result fresh = SiteApi.homeContent(home);

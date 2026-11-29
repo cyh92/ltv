@@ -532,7 +532,7 @@ public class VodConfig extends BaseConfig {
         // 走这个公开入口的都是用户主动选源（首页切源弹窗、设置页、删源后改首页源），
         // 加载内部走的是 setHome(Config, Site, boolean)，不经过这里，不会把加载时
         // 恢复的默认源误记成“上次选的”。
-        ConfigManager.recordLastHomeSite(site == null ? null : site.getKey());
+        ConfigManager.recordLastHomeSite(site == null ? null : site.getKey(), site == null ? null : site.getName());
         RefreshEvent.home();
     }
 
