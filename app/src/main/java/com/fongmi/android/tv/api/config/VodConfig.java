@@ -25,6 +25,7 @@ import com.github.catvod.bean.Doh;
 import com.github.catvod.bean.Header;
 import com.github.catvod.bean.Proxy;
 import com.github.catvod.runtime.NodeRuntimeApi;
+import com.github.catvod.utils.Crypto;
 import com.github.catvod.utils.Decoder;
 import com.github.catvod.utils.Json;
 import com.google.gson.JsonObject;
@@ -34,12 +35,21 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 public class VodConfig extends BaseConfig {
 
     private static final String TAG = VodConfig.class.getSimpleName();
+
+    /**
+     * 0.1.145：建好的源列表缓存（原始列表：Gson 解析 + 相对地址 + 追加本地脚本，
+     * 未过 removeIf / 改名 / sync——那三步每次重跑，改名、删源、开关立即生效，不用额外失效）。
+     * key = 配置地址 | 解析基准 | 配置 JSON md5 | 扫描指纹，三者任一变了就失效重建。
+     * 预热调的也是这份 buildSites，预热建完切过去直接命中。
+     */
+    private static final Map<String, List<Site>> sitesCache = new ConcurrentHashMap<>();
 
     private Site home;
     private String wall;
@@ -419,19 +429,31 @@ public class VodConfig extends BaseConfig {
         String base = getResolveBase(config);
         String spider = UrlUtil.resolveEncodedFile(UrlUtil.resolveRelative(base, Json.safeString(object, "spider")));
         BaseLoader.get().parseJar(spider, parseJarRecent);
-        List<Site> sites = Json.safeListElement(object, "sites").stream().map(e -> Site.objectFrom(e, spider)).distinct().collect(Collectors.toCollection(ArrayList::new));
-        for (Site site : sites) {
-            site.setApi(UrlUtil.resolveEncodedFile(UrlUtil.resolveRelative(base, site.getApi())));
-            site.setExt(UrlUtil.resolveEncodedFile(UrlUtil.resolveRelative(base, site.getExt())));
-            // 0.1.110 A.1：站点 jar 也要相对配置地址解析（与 api/ext 同法）。
-            // 原来只解析 api/ext，jar 字段从未解析，相对路径（./jar/xbpq.jar 等）
-            // 原样进了 JarLoader，isLocalFile 永远 false，报“不支持的 JAR 位置”，
-            // loader 留空 → 点站即“爬虫加载失败”。解析成 file:// 后自然走进
-            // JarLoader 已有的 file 分支（copyLocalJar），加载逻辑本身不动。
-            site.setJar(UrlUtil.resolveEncodedFile(UrlUtil.resolveRelative(base, site.getJar())));
+        // 0.1.145：先查建站缓存。命中就跳过 Gson 解析、相对地址、扫描追加三步；
+        // parseJar 每次照常调（有缓存、很快，且切换时要保证 jar 的 recent 是对的）。
+        String key = config.getUrl() + "|" + base + "|" + Crypto.md5(object.toString()) + "|" + ScriptManager.get().scanFingerprint();
+        List<Site> raw = sitesCache.get(key);
+        List<Site> sites;
+        if (raw != null) {
+            sites = new ArrayList<>(raw);
+        } else {
+            sites = Json.safeListElement(object, "sites").stream().map(e -> Site.objectFrom(e, spider)).distinct().collect(Collectors.toCollection(ArrayList::new));
+            for (Site site : sites) {
+                site.setApi(UrlUtil.resolveEncodedFile(UrlUtil.resolveRelative(base, site.getApi())));
+                site.setExt(UrlUtil.resolveEncodedFile(UrlUtil.resolveRelative(base, site.getExt())));
+                // 0.1.110 A.1：站点 jar 也要相对配置地址解析（与 api/ext 同法）。
+                // 原来只解析 api/ext，jar 字段从未解析，相对路径（./jar/xbpq.jar 等）
+                // 原样进了 JarLoader，isLocalFile 永远 false，报“不支持的 JAR 位置”，
+                // loader 留空 → 点站即“爬虫加载失败”。解析成 file:// 后自然走进
+                // JarLoader 已有的 file 分支（copyLocalJar），加载逻辑本身不动。
+                site.setJar(UrlUtil.resolveEncodedFile(UrlUtil.resolveRelative(base, site.getJar())));
+            }
+            Set<String> keys = sites.stream().map(Site::getKey).collect(Collectors.toSet());
+            ScriptManager.get().scan().stream().filter(site -> keys.add(site.getKey())).forEach(site -> sites.add(site));
+            if (sitesCache.size() >= 10) sitesCache.clear();
+            sitesCache.put(key, new ArrayList<>(sites));
         }
-        Set<String> keys = sites.stream().map(Site::getKey).collect(Collectors.toSet());
-        ScriptManager.get().scan().stream().filter(site -> keys.add(site.getKey())).forEach(site -> sites.add(site));
+        // 0.1.145：这三步每次都重跑（第 2 条瘦身后只剩查表，便宜），改名、删源、开关立即生效。
         sites.removeIf(site -> SiteOrder.isRemoved(site.getKey()) || ConfigManager.isScriptDisabled(site) || !ConfigManager.isSiteVisible(target, site));
         sites.forEach(site -> { String name = SiteOrder.getName(site.getKey()); if (name != null) site.setName(name); });
         Map<String, Site> items = Site.findAll().stream().collect(Collectors.toMap(Site::getKey, Function.identity()));

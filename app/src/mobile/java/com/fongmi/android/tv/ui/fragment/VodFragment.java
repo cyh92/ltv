@@ -276,7 +276,12 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
 
     @Override
     public void onIfaceClick(ConfigManager.Sub sub) {
-        if (sub.id.equals(ConfigManager.getActiveId())) return;
+        // 0.1.145：点的就是当前接口时不重载，但把 tab 选中态刷成真实的当前接口，
+        // 别让 tab 停在错的接口上还一声不吭（看起来就是“点了没反应”）。
+        if (sub.id.equals(ConfigManager.getActiveId())) {
+            refreshIfaceTabs();
+            return;
+        }
         ConfigManager.activateVod(sub, getCallback());
     }
 

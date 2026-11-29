@@ -107,14 +107,22 @@ public class ConfigManager {
         }
     }
 
+    // 0.1.145：订阅列表只解析一次记在内存里。原来 getAll() 每次都从偏好设置读出来
+    // 再 Gson 解析一遍，建站时每个源都要付一次（isScriptDisabled 里调 getSubs）。
+    // 所有写入口都走 save()，save() 里把缓存置空。
+    private static volatile List<Sub> cachedAll;
+
     public static List<Sub> getAll() {
-        try {
-            List<Sub> subs = App.gson().fromJson(Prefers.getString(KEY_SUBS), new TypeToken<List<Sub>>() {
-            }.getType());
-            return subs == null ? new ArrayList<>() : subs;
-        } catch (Exception e) {
-            return new ArrayList<>();
+        if (cachedAll == null) {
+            try {
+                List<Sub> subs = App.gson().fromJson(Prefers.getString(KEY_SUBS), new TypeToken<List<Sub>>() {
+                }.getType());
+                cachedAll = subs == null ? new ArrayList<>() : subs;
+            } catch (Exception e) {
+                cachedAll = new ArrayList<>();
+            }
         }
+        return new ArrayList<>(cachedAll);
     }
 
     public static List<Sub> getSubs(int tab) {
@@ -188,6 +196,7 @@ public class ConfigManager {
 
     private static void save(List<Sub> subs) {
         Prefers.put(KEY_SUBS, App.gson().toJson(subs));
+        cachedAll = null;
     }
 
     /** 0.1.118：首页 tab 拖拽换位置后，只重排 TAB_VOD 的槽位（拖后前 4＋其余 VOD 原顺序），其他 tab 的订阅原位不动。按 id 比对——Sub 没有 override equals，不能用 contains 比引用。 */
@@ -411,6 +420,10 @@ public class ConfigManager {
      * 从本地脚本里拼 sites/home，发一次事件驱动首页刷新。
      */
     private static void activateLocal(Sub sub, Callback callback) {
+        // 0.1.145：点下去立刻给反馈（显示小转圈 + 刷新片源条 + 刷新 tab 选中态），
+        // 和在线接口切换一样。原来只调 callback.success()，点文件夹 tab 后、首页内容
+        // 到来之前屏幕上什么都不变，用户觉得“第一次点没反应”。
+        callback.start();
         VodConfig.get().cancel();
         List<Site> sites = localSites(sub);
         // 0.1.127：首页用这个接口上次选的源（有记录、且那个源还在列表里才恢复），
