@@ -220,10 +220,10 @@ public class ConfigManager {
         recordLastHomeSite(siteKey, null);
     }
 
-    /** 0.1.141：记下当前本地接口上次选的首页源。UUID 和 link 各记一份（link 是稳定地址，订阅重建也不丢）；名字也记下来，key 对不上时还能按名字找回。 */
+    /** 0.1.141：记下当前接口上次选的首页源。UUID 和 link 各记一份（link 是稳定地址，订阅重建也不丢）；名字也记下来，key 对不上时还能按名字找回。0.1.142：在线接口（json/url，如 wo.json）也记——原来只记文件夹/单文件，wo.json 这种在线接口选了源根本没记下来，切回来就回到第一个。 */
     public static void recordLastHomeSite(String siteKey, String siteName) {
         Sub active = getActiveSub();
-        if (active == null || !(active.isFolder() || active.isFile())) return;
+        if (active == null) return;
         if (TextUtils.isEmpty(siteKey)) return;
         Prefers.put(KEY_LAST_HOME + active.id, siteKey);
         if (!TextUtils.isEmpty(active.link)) {
@@ -251,6 +251,22 @@ public class ConfigManager {
         if (TextUtils.isEmpty(link)) return null;
         String name = Prefers.getString(KEY_LAST_HOME_LINK + link + "_name", "");
         return TextUtils.isEmpty(name) ? null : name;
+    }
+
+    /** 0.1.142：取当前接口上次选的首页源（还在列表里才算），没有记录返回 null。给在线接口加载时用（VodConfig.selectHomeSite），不带回第一个的兜底——兜底由调用方自己的逻辑管。 */
+    public static Site findRecordedHomeSite(List<Site> sites) {
+        Sub active = getActiveSub();
+        if (active == null || sites == null || sites.isEmpty()) return null;
+        String key = getLastHomeSiteKey(active.id);
+        if (key == null) key = getLastHomeSiteKeyByLink(active.link);
+        if (key != null) {
+            for (Site site : sites) if (key.equals(site.getKey())) return site;
+        }
+        String name = getLastHomeSiteNameByLink(active.link);
+        if (name != null) {
+            for (Site site : sites) if (name.equals(site.getName())) return site;
+        }
+        return null;
     }
 
     public static void setActiveId(String id) {

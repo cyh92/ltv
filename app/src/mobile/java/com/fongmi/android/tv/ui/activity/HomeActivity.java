@@ -119,6 +119,9 @@ public class HomeActivity extends BaseActivity {
         // 0.1.140：药丸是自己画的 LinearLayout（activity_home.xml），不再用 MDC 的
         // BottomNavigationView——点击监听在 initEvent() 里，选中态在 selectNav() 里。
         setWindowInsets();
+        // 0.1.142：三个菜单一打开就显示，不等配置加载完。原来它们起始 invisible，要等 ConfigEvent COMMON
+        //（配置加载完）才显示，打开后药丸先空着 1 秒多才出字。菜单本身不依赖配置，早显示不影响加载。
+        setNavigation();
         initFragment(savedInstanceState);
         // 0.1.123：启动时不再自动检查应用版本、不弹升级提示；只保留一次性的运行模块更新检查。
         Updater.get().checkModulesOnce();

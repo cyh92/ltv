@@ -434,6 +434,10 @@ public class VodConfig extends BaseConfig {
      */
     private Site selectHomeSite(Config config, List<Site> sites, Staged staged) {
         if (sites.isEmpty()) return new Site();
+        // 0.1.142：先用这个接口自己上次选的源（在线接口如 wo.json 也记了）。切接口时 resetHome 会跳过存着的首页、取第一个，
+        // 但这里取的是“这个接口自己”的记录，不是上一个接口的，所以不会串接口；没记录才走原来的逻辑。
+        Site recorded = ConfigManager.findRecordedHomeSite(sites);
+        if (recorded != null) return recorded;
         if (!resetHome) {
             return sites.stream().filter(item -> item.getKey().equals(config.getHome())).findFirst().orElse(sites.get(0));
         }
