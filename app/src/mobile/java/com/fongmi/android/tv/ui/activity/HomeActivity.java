@@ -119,18 +119,19 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         // app:itemActiveIndicatorEnabled 这个 XML 属性（只有这个 Java 方法），所以在这里调；
         // layout 里的 app:itemActiveIndicatorStyle 也一并去掉了。
         mBinding.navigation.setItemActiveIndicatorEnabled(false);
-        // 0.1.137：去掉底部药丸里汉字下面的 16dp 留白。MDC 1.14 的 item 布局
-        // design_bottom_navigation_item.xml 里 labelGroup（BaselineLayout）自带
-        // android:paddingBottom="@dimen/m3_bottom_nav_item_padding_bottom"（=16dp），
-        // 0.1.136 把这份布局覆盖进 app 没生效（实测 0.1.136 药丸仍 161px，汉字下留白
-        // 仍有 60px = 16dp + itemPaddingBottom 4dp），所以改用代码在布局完成后直接
-        // 把每个 item 里 labelGroup 的 paddingBottom 归零。只改这一个 padding。
-        // 注意：MDC 的 setChecked → setLayoutConfigurationIconAndLabel →
-        // updateViewPaddingBottom(labelGroup, itemPaddingBottom) 理论上会在点菜单时
-        // 把 labelGroup 的 padding 重置回 itemPaddingBottom 字段值；但实测 0.1.135/
-        // 0.1.136 两版录屏里药丸高度在点菜单前后不变，说明这条重置链在本 app 里没走到，
-        // 所以 post() 里归零后能保持；若 0.1.137 实测点菜单后药丸又变高，说明重置链
-        // 走了，到时再补救（比如每次布局后都重归零）。
+        // 0.1.138：0.1.137 只 post 一次归零没生效——实测药丸反而从 170px 涨到 176px，
+        // 正好等于 itemPaddingBottom 4dp→7dp 的增量，说明 labelGroup 那 16dp 还在。
+        // MDC 1.14.0 源码已核实：setChecked → setLayoutConfigurationIconAndLabel →
+        // updateViewPaddingBottom(labelGroup, itemPaddingBottom) 会把 labelGroup 的
+        // padding 替换回字段值；这条重置链在本 app 里启动后还会再走——HomeActivity 的
+        // setNavigation()（配置加载完调 MenuItem.setVisible → presenter.updateMenuView
+        // → setCheckedItem → setChecked）和 change()（setSelectedItemId → setCheckedItem
+        // → setChecked）都在 post() 跑完之后才触发，任何一次都把归零 undo 掉。
+        // 所以改成持久自愈：给 navigation 加 OnLayoutChangeListener，每次布局变化都重归零
+        // （任何重置都以 setPadding 收尾，必触发布局，监听一定盖得住）；initView 里仍保留
+        // post() 调一次兜底；点菜单后也在 onNavigationItemSelected 里再调一次。
+        // 若 0.1.138 实测仍变高，下一步兜底是 onResume 里也重调一次。
+        mBinding.navigation.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> removeNavLabelBottomPadding());
         mBinding.navigation.post(this::removeNavLabelBottomPadding);
         setWindowInsets();
         initFragment(savedInstanceState);
@@ -198,10 +199,13 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         });
     }
 
-    // 0.1.137：把底部药丸每个 item 里 labelGroup（BaselineLayout）的 paddingBottom 归零。
+    // 0.1.138：把底部药丸每个 item 里 labelGroup（BaselineLayout）的 paddingBottom 归零。
     // navigation 的第一个子 View 是 NavigationBarMenuView，里面装着 3 个 NavigationBarItemView；
     // 每个 item 里用 MDC 的 id navigation_bar_item_labels_group 找到 labelGroup，只改它的
     // paddingBottom，别的不动（paddingLeft/Top/Right 原样保留）。找不到就跳过，不抛异常。
+    // 只在 paddingBottom 不是 0 时才调 setPadding——避免布局监听里反复触发布局（归零后
+    // setPadding 本身又会请求一次布局，无 guard 会多跑一轮；有 guard 时第二次进监听
+    // padding 已是 0，直接返回，不循环）。
     private void removeNavLabelBottomPadding() {
         if (mBinding.navigation.getChildCount() == 0) return;
         View menuView = mBinding.navigation.getChildAt(0);
@@ -211,7 +215,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
             View item = menuGroup.getChildAt(i);
             if (item == null) continue;
             View labelGroup = item.findViewById(com.google.android.material.R.id.navigation_bar_item_labels_group);
-            if (labelGroup != null) {
+            if (labelGroup != null && labelGroup.getPaddingBottom() != 0) {
                 labelGroup.setPadding(labelGroup.getPaddingLeft(), labelGroup.getPaddingTop(), labelGroup.getPaddingRight(), 0);
             }
         }
@@ -362,6 +366,9 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
 
     @Override
     public boolean onNavigationItemSelected(@NonNull MenuItem item) {
+        // 0.1.138：点菜单会触发 MDC 的 setChecked → updateViewPaddingBottom，把 labelGroup
+        // 的 padding 重置回字段值；这里立即再归零一次（布局监听也会兜底，双保险）。
+        removeNavLabelBottomPadding();
         if (item.getItemId() == R.id.setting) return mManager.change(1);
         if (item.getItemId() == R.id.vod) return mManager.change(0);
         if (item.getItemId() == R.id.live) return openLive();

@@ -42,14 +42,24 @@
          16dp + itemPaddingBottom 4dp，说明那 16dp 还在），改用代码：
          HomeActivity 里 navigation.post{ } 后把每个 item 的 labelGroup
          paddingBottom 归零；itemPaddingBottom 4dp → 7dp（去掉 16dp 后约
-         120px，再加 3dp 落在参考图 127px 附近）。layout 覆盖文件留在包里不动。 -->
+         120px，再加 3dp 落在参考图 127px 附近）。layout 覆盖文件留在包里不动。
+         0.1.138（xu 验 0.1.137 的反馈，2026-11-29 08:55：透明度好了、上边也可以，
+         下边还是离汉字太远、左右留白也有点多）：0.1.137 只 post 一次归零没生效，
+         实测药丸 176px（同一方法量 0.1.136 是 170px），涨的 6px 正好等于
+         itemPaddingBottom 4dp→7dp 的增量——只有 itemPaddingBottom 起了作用，
+         labelGroup 那 16dp 还在。改法：(1) HomeActivity 给 navigation 加
+         OnLayoutChangeListener，每次布局都重归零（自愈），post() 保留，点菜单后
+         onNavigationItemSelected 里也再归零一次；(2) itemPaddingBottom 7dp → 2dp，
+         万一某次重置漏网，重置回的也只有 2dp；(3) 边距 32dp → 24dp，药丸再宽一点。
+         itemPaddingTop 保持 6dp（xu 说上边可以）。预期药丸约 176px → 约 130px，
+         汉字下留白约 71px → 约 25px，宽约 778px → 约 824px。 -->
     <com.google.android.material.bottomnavigation.BottomNavigationView
         android:id="@+id/navigation"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_alignParentBottom="true"
-        android:layout_marginStart="32dp"
-        android:layout_marginEnd="32dp"
+        android:layout_marginStart="24dp"
+        android:layout_marginEnd="24dp"
         android:layout_marginBottom="35dp"
         android:background="@drawable/shape_nav_pill"
         android:minHeight="44dp"
@@ -60,7 +70,7 @@
         app:itemTextAppearanceActive="@style/TextAppearance.Zhulong.NavLabel"
         app:itemTextAppearanceInactive="@style/TextAppearance.Zhulong.NavLabel"
         app:activeIndicatorLabelPadding="2dp"
-        app:itemPaddingBottom="7dp"
+        app:itemPaddingBottom="2dp"
         app:itemPaddingTop="6dp"
         app:labelVisibilityMode="labeled"
         app:menu="@menu/menu_nav"/>
