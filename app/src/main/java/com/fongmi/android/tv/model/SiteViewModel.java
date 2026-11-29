@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -171,6 +172,29 @@ public class SiteViewModel extends ViewModel {
                 }
             } else error.printStackTrace();
         }), MoreExecutors.directExecutor());
+        // 0.1.146：首页拉取看门狗。py 爬虫的网络请求挂住时，Task 的 30 秒超时不一定能
+        // 中断它（阻塞的 socket 不响应中断），首页会空白转圈超过 65 秒。
+        // 这里加一个独立的 15 秒看门狗：到时这个世代的请求还在 homeFutures 里（没回来），
+        // 就直接给一句超时提示（走 handleError，界面显示可重试的报错，不再空白转圈）。
+        // 看门狗只看 future 还在不在，不碰 py 调用本身；到时已回来就不触发。
+        final int watchEpoch = epoch;
+        final String watchKey = key;
+        final Site watchHome = home;
+        final FluentFuture<Result> watchFuture = future;
+        Task.scheduler().schedule(() -> {
+            if (watchEpoch != homeEpoch.get() || !isCurrentHome(watchHome)) return;
+            boolean pending;
+            synchronized (homeFutures) {
+                pending = homeFutures.contains(watchFuture);
+            }
+            if (!pending) return;
+            watchFuture.cancel(true);
+            if (!hasHomeCache(watchKey)) {
+                handleError(TaskType.RESULT, result, new TimeoutException("home fetch timed out after 15s"));
+            } else {
+                App.post(() -> Notify.show(ResUtil.getString(R.string.error_home_keep_cache)));
+            }
+        }, 15, TimeUnit.SECONDS);
     }
 
     private void removeHomeFuture(ListenableFuture<?> future) {

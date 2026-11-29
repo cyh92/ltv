@@ -276,10 +276,12 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
 
     @Override
     public void onIfaceClick(ConfigManager.Sub sub) {
-        // 0.1.145：点的就是当前接口时不重载，但把 tab 选中态刷成真实的当前接口，
-        // 别让 tab 停在错的接口上还一声不吭（看起来就是“点了没反应”）。
+        // 0.1.146：点的就是当前接口时也重载一次首页（给反馈 + 可重试卡住的加载）。
+        // 0.1.145 只刷高亮不重载，首页卡住（比如冷启动转圈 65 秒）时点 tab 纹丝不动，
+        // 看起来就是“点了没反应”。现在点下去就转圈重拉，和 OK 一样跟手。
         if (sub.id.equals(ConfigManager.getActiveId())) {
             refreshIfaceTabs();
+            homeContent();
             return;
         }
         ConfigManager.activateVod(sub, getCallback());
