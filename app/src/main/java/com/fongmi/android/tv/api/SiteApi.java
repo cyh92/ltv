@@ -110,6 +110,32 @@ public class SiteApi {
         return result;
     }
 
+    /**
+     * 0.1.144：给后台预热用的首页拉取，与 homeContent 同样的取数逻辑，
+     * 但不碰“最近爬虫”（recent，代理路由和 jar 解析都按它走）和 crash 标志
+     * （崩溃保护）。爬虫站不用 site.recent().spider()（改用 site.spider()，
+     * 只建/取爬虫，不改 recent）；crash 为 true 时不拉、返回空结果，
+     * 不把保护位清掉。非爬虫站没有 recent/crash 副作用，直接复用 homeContent。
+     * 只供预热调用；正常首页仍走 homeContent。
+     */
+    @NonNull
+    public static Result homeContentForWarm(@NonNull Site site) throws Exception {
+        if (isSpider(site)) {
+            if (Prefers.getBoolean("crash")) return Result.empty();
+            Spider spider = site.spider();
+            String home = spider.homeContent(true);
+            String video = spider.homeVideoContent();
+            SpiderDebug.log("home", home);
+            SpiderDebug.log("homeVideo", video);
+            Result result = Result.fromJson(home);
+            List<Vod> list = Result.fromJson(video).getList();
+            if (!list.isEmpty()) result.setList(list);
+            setTypes(site, result);
+            return result;
+        }
+        return homeContent(site);
+    }
+
     @NonNull
     public static Result categoryContent(@NonNull String key, @NonNull String tid, @NonNull String page, boolean filter, @NonNull HashMap<String, String> extend) throws Exception {
         SpiderDebug.log("category", "key=%s,tid=%s,page=%s,filter=%s,extend=%s", key, tid, page, filter, extend);

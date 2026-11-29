@@ -277,13 +277,16 @@ public class VodConfig extends BaseConfig {
      * 0.1.143：预加载——后台提前把指定接口的配置 JSON 拉进缓存（ConfigJsonCache），
      * 切过去时直接命中缓存，不用现拉。只做拉取 + 写缓存，不碰单例状态、不改当前接口。
      * 本地文件不拉（读盘本来就快）。失败静默（切过去时再走正常加载）。
+     * 0.1.144：改成返回拉到的 JSON（失败/本地/空返回 null），预热直接用这份 JSON
+     * 建站，不再多拉一次；原来返回 void、调用方忽略返回值，改返回类型不影响已有调用。
      */
-    public static void preloadConfig(String url) {
+    public static String preloadConfig(String url) {
         try {
-            if (TextUtils.isEmpty(url)) return;
-            if (isLocalFile(url)) return;
-            getConfigJson(url);
+            if (TextUtils.isEmpty(url)) return null;
+            if (isLocalFile(url)) return null;
+            return getConfigJson(url);
         } catch (Throwable ignored) {
+            return null;
         }
     }
 
@@ -397,9 +400,25 @@ public class VodConfig extends BaseConfig {
     }
 
     private void initSite(Config config, JsonObject object, Staged staged) {
+        staged.sites = buildSites(config, object, true, ConfigManager.getActiveSub());
+        staged.home = selectHomeSite(config, staged.sites, staged);
+    }
+
+    /**
+     * 0.1.144：建站——从 initSite 原样抽出，initSite 与预热共用一份。
+     * 只算 sites 列表，不碰单例字段、不发事件。parseJarRecent 决定
+     * BaseLoader.parseJar(spider, …) 传 true（切换时，该 jar 就是当前用的）
+     * 还是 false（预热时，只进缓存、不改 recent，免得当前接口的解析/代理串 jar）。
+     * target 是这次建站归属的接口：isSiteVisible 按它算（不是按当前接口算——
+     * 预热时当前接口可能是文件夹，按当前接口算会把目标接口的源全滤掉）。
+     * initSite 调它时传 getActiveSub()（activateVod 先 setActiveId 再 load，
+     * 所以这会儿的当前接口就是正要加载的接口，和原来 isSiteVisible 内部取的
+     * getActiveSub() 是同一个，行为不变）。
+     */
+    public static List<Site> buildSites(Config config, JsonObject object, boolean parseJarRecent, ConfigManager.Sub target) {
         String base = getResolveBase(config);
         String spider = UrlUtil.resolveEncodedFile(UrlUtil.resolveRelative(base, Json.safeString(object, "spider")));
-        BaseLoader.get().parseJar(spider, true);
+        BaseLoader.get().parseJar(spider, parseJarRecent);
         List<Site> sites = Json.safeListElement(object, "sites").stream().map(e -> Site.objectFrom(e, spider)).distinct().collect(Collectors.toCollection(ArrayList::new));
         for (Site site : sites) {
             site.setApi(UrlUtil.resolveEncodedFile(UrlUtil.resolveRelative(base, site.getApi())));
@@ -413,12 +432,25 @@ public class VodConfig extends BaseConfig {
         }
         Set<String> keys = sites.stream().map(Site::getKey).collect(Collectors.toSet());
         ScriptManager.get().scan().stream().filter(site -> keys.add(site.getKey())).forEach(site -> sites.add(site));
-        sites.removeIf(site -> SiteOrder.isRemoved(site.getKey()) || ConfigManager.isScriptDisabled(site) || !ConfigManager.isSiteVisible(site));
+        sites.removeIf(site -> SiteOrder.isRemoved(site.getKey()) || ConfigManager.isScriptDisabled(site) || !ConfigManager.isSiteVisible(target, site));
         sites.forEach(site -> { String name = SiteOrder.getName(site.getKey()); if (name != null) site.setName(name); });
         Map<String, Site> items = Site.findAll().stream().collect(Collectors.toMap(Site::getKey, Function.identity()));
         sites.forEach(site -> site.sync(items.get(site.getKey())));
-        staged.sites = sites;
-        staged.home = selectHomeSite(config, sites, staged);
+        return sites;
+    }
+
+    /**
+     * 0.1.144：给预热用的选首页源——与 selectHomeSite 的 resetHome=true 分支
+     * 同顺序（切换时 resetHome 就是 true）：记录的首页源 → 第一个非本地源 →
+     * 第一个源。按给定接口（sub）查记录，不按当前接口（预热时当前接口是另一个）。
+     * 空列表返回空 Site。selectHomeSite 本身不动。
+     */
+    public static Site selectHomeForWarm(ConfigManager.Sub sub, List<Site> sites) {
+        if (sites == null || sites.isEmpty()) return new Site();
+        Site recorded = ConfigManager.findRecordedHomeSite(sub, sites);
+        if (recorded != null) return recorded;
+        for (Site site : sites) if (SiteOrder.getLocalPath(site) == null) return site;
+        return sites.get(0);
     }
 
     /**
@@ -429,7 +461,7 @@ public class VodConfig extends BaseConfig {
      * 的 docId 里反推的（FileChooser.getSourceDir）；没记着、或不是缓存复制
      * 的配置时，走原来的路，一点不动。
      */
-    private String getResolveBase(Config config) {
+    private static String getResolveBase(Config config) {
         ConfigManager.Sub sub = ConfigManager.findSubByUrl(config.getUrl());
         if (sub == null || TextUtils.isEmpty(sub.sourceDir)) return config.getUrl();
         String cache = FileChooser.getCacheDir().getAbsolutePath();

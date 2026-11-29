@@ -140,7 +140,9 @@ public class App extends Application implements Application.ActivityLifecycleCal
         Task.execute(() -> BaseLoader.get().warmupPython());
         // 0.1.143：接口预加载——后台提前把其他在线接口的配置拉进缓存，第一次切过去
         // 不用现拉。只跑一次、只拉配置 JSON，不碰当前接口；失败静默。
-        Task.execute(() -> ConfigManager.preloadOtherInterfaces());
+        // 0.1.144：改成预加载＋爬虫预热——每个接口拉完配置就地把首页也拉好写进首页缓存，
+        // 切过去直接显示缓存，不用现启动爬虫、现拉首页。
+        Task.execute(() -> ConfigManager.preloadAndWarmOtherInterfaces());
         Notify.createChannel();
         registerActivityLifecycleCallbacks(this);
     }

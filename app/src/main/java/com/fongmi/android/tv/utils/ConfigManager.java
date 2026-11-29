@@ -9,14 +9,19 @@ import okhttp3.Call;
 
 import java.io.IOException;
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.api.node.NodeRuntime;
 import com.fongmi.android.tv.bean.Config;
+import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.impl.Callback;
 import com.github.catvod.utils.Crypto;
+import com.github.catvod.utils.Json;
 import com.github.catvod.utils.Prefers;
+import com.google.gson.JsonObject;
 import com.google.gson.reflect.TypeToken;
 
 import java.io.File;
@@ -217,10 +222,13 @@ public class ConfigManager {
      * 不碰当前接口、不改单例状态；单个接口拉失败不影响其他。本地文件夹/文件接口不用拉
      * （没有在线配置可拉）。只跑一次（进程内）；先睡 5 秒，等当前接口加载完再开始，
      * 免得抢慢 VPN 的带宽。必须在后台线程调（里面有 sleep + 联网）。
+     * 0.1.144：改名 preloadAndWarmOtherInterfaces——每个接口拉完配置就地预热首页
+     * （warmOneInterface），再做下一个，第一个接口的首页最早预热好；预热只写首页缓存，
+     * 不碰单例、不改 recent、不清 crash 标志（见 warmOneInterface / SiteApi.homeContentForWarm）。
      */
     private static volatile boolean preloaded = false;
 
-    public static void preloadOtherInterfaces() {
+    public static void preloadAndWarmOtherInterfaces() {
         if (preloaded) return;
         preloaded = true;
         try {
@@ -233,9 +241,35 @@ public class ConfigManager {
                 if (!sub.enabled) continue;
                 if (!sub.isInterface()) continue;
                 if (sub.id != null && sub.id.equals(activeId)) continue;
-                VodConfig.preloadConfig(sub.getConfigUrl());
+                String json = VodConfig.preloadConfig(sub.getConfigUrl());
+                warmOneInterface(sub, json);
             } catch (Throwable ignored) {
             }
+        }
+    }
+
+    /**
+     * 0.1.144：单个接口的首页预热。JSON 为空/有 msg/有 urls（仓库配置）/是 Node 配置
+     * 就跳过；建站（和切换时同一份 buildSites，jar 解析不改 recent）、选首页源
+     * （和切换时同一顺序，见 VodConfig.selectHomeForWarm）、拉首页（warm 安全版，
+     * 不改 recent、不清 crash）、有视频列表才写首页缓存（key 和切换时一致：
+     * 目标接口 sub.id + "|" + 首页源 key）。全程失败静默，切过去时走正常加载。
+     */
+    private static void warmOneInterface(Sub sub, String json) {
+        try {
+            if (TextUtils.isEmpty(json)) return;
+            if (NodeRuntime.isConfig(sub.getConfigUrl())) return;
+            JsonObject object = Json.parse(json).getAsJsonObject();
+            if (object.has("msg")) return;
+            if (object.has("urls")) return;
+            Config config = Config.find(sub.getConfigUrl(), 0);
+            List<Site> sites = VodConfig.buildSites(config, object, false, sub);
+            Site home = VodConfig.selectHomeForWarm(sub, sites);
+            if (home == null || home.isEmpty()) return;
+            Result result = SiteApi.homeContentForWarm(home);
+            if (result == null || result.getList() == null || result.getList().isEmpty()) return;
+            HomeResultCache.put(sub.id + "|" + home.getKey(), result);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -283,14 +317,18 @@ public class ConfigManager {
 
     /** 0.1.142：取当前接口上次选的首页源（还在列表里才算），没有记录返回 null。给在线接口加载时用（VodConfig.selectHomeSite），不带回第一个的兜底——兜底由调用方自己的逻辑管。 */
     public static Site findRecordedHomeSite(List<Site> sites) {
-        Sub active = getActiveSub();
-        if (active == null || sites == null || sites.isEmpty()) return null;
-        String key = getLastHomeSiteKey(active.id);
-        if (key == null) key = getLastHomeSiteKeyByLink(active.link);
+        return findRecordedHomeSite(getActiveSub(), sites);
+    }
+
+    /** 0.1.144：按给定接口取上次选的首页源（预热用：按目标接口查，不按当前接口）。 */
+    public static Site findRecordedHomeSite(Sub sub, List<Site> sites) {
+        if (sub == null || sites == null || sites.isEmpty()) return null;
+        String key = getLastHomeSiteKey(sub.id);
+        if (key == null) key = getLastHomeSiteKeyByLink(sub.link);
         if (key != null) {
             for (Site site : sites) if (key.equals(site.getKey())) return site;
         }
-        String name = getLastHomeSiteNameByLink(active.link);
+        String name = getLastHomeSiteNameByLink(sub.link);
         if (name != null) {
             for (Site site : sites) if (name.equals(site.getName())) return site;
         }
@@ -321,12 +359,16 @@ public class ConfigManager {
 
     /** 当前接口下，这个源要不要显示（""=全部接口，都显示）。本地脚本源永远显示：接口只增加它自己的源，不藏起用户自己的 py/js 源；否则导入一个在线接口后，本地源会从列表里消失。 */
     public static boolean isSiteVisible(Site site) {
-        Sub active = getActiveSub();
-        if (active == null || active.tab != TAB_VOD) return true;
+        return isSiteVisible(getActiveSub(), site);
+    }
+
+    /** 0.1.144：按给定接口判断这个源要不要显示（预热建站用：按目标接口算，不按当前接口）。 */
+    public static boolean isSiteVisible(Sub sub, Site site) {
+        if (sub == null || sub.tab != TAB_VOD) return true;
         String path = SiteOrder.getLocalPath(site);
-        if (active.isFolder()) return path != null && path.startsWith(active.link + "/");
-        if (active.isFile()) return path != null && path.equals(active.link);
-        if (active.isInterface()) return true;
+        if (sub.isFolder()) return path != null && path.startsWith(sub.link + "/");
+        if (sub.isFile()) return path != null && path.equals(sub.link);
+        if (sub.isInterface()) return true;
         return true;
     }
 
