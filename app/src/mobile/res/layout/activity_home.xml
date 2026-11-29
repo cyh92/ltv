@@ -52,14 +52,20 @@
          onNavigationItemSelected 里也再归零一次；(2) itemPaddingBottom 7dp → 2dp，
          万一某次重置漏网，重置回的也只有 2dp；(3) 边距 32dp → 24dp，药丸再宽一点。
          itemPaddingTop 保持 6dp（xu 说上边可以）。预期药丸约 176px → 约 130px，
-         汉字下留白约 71px → 约 25px，宽约 778px → 约 824px。 -->
+         汉字下留白约 71px → 约 25px，宽约 778px → 约 824px。
+         0.1.139（xu 2026-11-29 09:17 明确说：“我要改小呀，左右长度变小，就是缩小了”）：
+         0.1.138 把边距 32dp → 24dp（药丸变宽）方向改错了，xu 要药丸左右长度变小、
+         变窄。改法：边距 24dp → 56dp，药丸约 824px → 约 684px（约窄 12%，左右内侧
+         空隙也跟着收一点）。0.1.138 的底边修复（labelGroup 持久归零 +
+         itemPaddingBottom 2dp）保留不动；其余（顶 6dp、图标 20dp、汉字 11sp、间距
+         2dp、圆角 26dp、底边距 35dp、选中琥珀色、底色 alpha 0.92）全部不动。 -->
     <com.google.android.material.bottomnavigation.BottomNavigationView
         android:id="@+id/navigation"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_alignParentBottom="true"
-        android:layout_marginStart="24dp"
-        android:layout_marginEnd="24dp"
+        android:layout_marginStart="56dp"
+        android:layout_marginEnd="56dp"
         android:layout_marginBottom="35dp"
         android:background="@drawable/shape_nav_pill"
         android:minHeight="44dp"
