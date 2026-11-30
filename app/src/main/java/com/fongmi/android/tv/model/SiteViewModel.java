@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.model;
 
+import android.text.TextUtils;
 import android.util.Log;
 
 import androidx.lifecycle.LiveData;
@@ -223,6 +224,29 @@ public class SiteViewModel extends ViewModel {
                 inFlightEpoch = -1;
             }
             if (epoch == homeEpoch.get() && isCurrentHome(home)) {
+                // 0.1.155：完全空的结果（没分类、没视频、没报错）当成失败，不当成功贴上去。
+                // run195：4K河豚冷启动回来就是空的，app 照单全收——收了转圈、撤了 8 秒
+                // 兜底、撤了 15 秒看门狗，全程静默空白。空结果不进缓存（0.1.133），也不
+                // 该当成成功。本地文件夹且无缓存时走兜底换下一个源；有缓存时留着缓存内容
+                // 只提示一句；都换不动就明说“无内容”，不再悄悄空白。
+                boolean empty = fresh == null || (fresh.getTypes().isEmpty() && fresh.getList().isEmpty() && TextUtils.isEmpty(fresh.getMsg()));
+                if (empty) {
+                    logEmptyHome(home, fresh);
+                    App.removeCallbacks(fallbackRunnable);
+                    fallbackLoadDone = true;
+                    if (hasHomeCache(key)) {
+                        final String toast = ResUtil.getString(R.string.error_home_keep_cache) + "：无内容";
+                        App.post(() -> Notify.show(toast));
+                        fallbackActive = false;
+                    } else if (isLocal && tryFallback(home, "没内容")) {
+                        return;
+                    } else {
+                        fallbackActive = false;
+                        result.postValue(Result.error("无内容"));
+                        App.post(() -> Notify.show("无内容"));
+                    }
+                    return;
+                }
                 // 0.1.153：这轮加载有结果了，撤掉兜底计时、结束兜底链。
                 App.removeCallbacks(fallbackRunnable);
                 fallbackLoadDone = true;
@@ -265,7 +289,7 @@ public class SiteViewModel extends ViewModel {
                     fallbackActive = false;
                 } else {
                     // 0.1.153：本地文件夹且无缓存，加载失败就试下一个源，而不是直接报错空白。
-                    if (isLocal && tryFallback(home, false)) return;
+                    if (isLocal && tryFallback(home, "打不开")) return;
                     fallbackActive = false;
                     handleError(TaskType.RESULT, result, error);
                 }
@@ -307,7 +331,7 @@ public class SiteViewModel extends ViewModel {
             for (ListenableFuture<?> old : homeFutures) old.cancel(true);
             homeFutures.clear();
         }
-        if (tryFallback(home, true)) return;
+        if (tryFallback(home, "没反应")) return;
         // 没得换了：明说，不再悄悄空白。
         fallbackActive = false;
         App.post(() -> Notify.show("这几个源都打不开"));
@@ -315,7 +339,8 @@ public class SiteViewModel extends ViewModel {
 
     // 0.1.153：试文件夹里下一个源。返回 true 表示已换源（新一轮加载会接着跑），
     // 返回 false 表示没得换了（调用方按原来那样报错/提示）。
-    private boolean tryFallback(Site failedHome, boolean isTimeout) {
+    // 0.1.155：reason 是换源的原因词（“没反应”/“打不开”/“没内容”），直接拼进提示。
+    private boolean tryFallback(Site failedHome, String reason) {
         if (fallbackTries.get() >= FALLBACK_MAX_TRIES - 1) return false;
         if (!isLocalInterface()) return false;
         List<Site> sites = VodConfig.get().getSites();
@@ -330,7 +355,7 @@ public class SiteViewModel extends ViewModel {
         String newName = next.getName();
         // 换源：走公开入口，记下来（下次开机直接用能用的这个），并发事件让界面刷新+重拉。
         VodConfig.get().setHome(next);
-        String msg = oldName + (isTimeout ? "没反应" : "打不开") + "，已换成" + newName;
+        String msg = oldName + reason + "，已换成" + newName;
         App.post(() -> Notify.show(msg));
         return true;
     }
@@ -510,6 +535,9 @@ public class SiteViewModel extends ViewModel {
     // handleError 走不到、toast 和 load-error 都不会有；只留这份文件，记下当时
     // 是哪个源、回了几个分类、视频列表是不是空、结果的原始 JSON，xu 发我就能定准。
     // 不 toast——空列表本身不是错（有的源首页本来就没视频），只留痕。
+    // 0.1.155：完全空（没分类、没视频、没报错）也走这里记文件。run195 就是完全空，
+    // 之前只记有分类没视频，完全空一点痕迹都没留。fresh 可能为 null（Task 直接
+    // 回了 null），按 0 个分类、0 个视频记。
     private static void logEmptyHome(Site home, Result fresh) {
         try {
             File dir = App.get().getExternalFilesDir(null);
@@ -520,12 +548,18 @@ public class SiteViewModel extends ViewModel {
             sb.append("time: ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date())).append("\n");
             sb.append("site: ").append(home == null ? "" : home.getKey()).append(" / ").append(home == null ? "" : home.getName()).append("\n");
             sb.append("activeId: ").append(ConfigManager.getActiveId()).append("\n");
-            sb.append("types: ").append(fresh.getTypes().size());
-            for (com.fongmi.android.tv.bean.Class type : fresh.getTypes()) sb.append(" [").append(type.getTypeId()).append(":").append(type.getTypeName()).append("]");
+            int typeCount = fresh == null ? 0 : fresh.getTypes().size();
+            int listCount = fresh == null ? 0 : fresh.getList().size();
+            sb.append("types: ").append(typeCount);
+            if (fresh != null) for (com.fongmi.android.tv.bean.Class type : fresh.getTypes()) sb.append(" [").append(type.getTypeId()).append(":").append(type.getTypeName()).append("]");
             sb.append("\n");
-            sb.append("list: ").append(fresh.getList().size()).append("\n");
-            sb.append("note: homeContent returned categories but an empty video list (no exception thrown)\n");
-            sb.append("result: ").append(fresh.toString()).append("\n");
+            sb.append("list: ").append(listCount).append("\n");
+            if (fresh == null || (typeCount == 0 && listCount == 0)) {
+                sb.append("note: homeContent returned a completely empty result (no categories, no videos, no error)\n");
+            } else {
+                sb.append("note: homeContent returned categories but an empty video list (no exception thrown)\n");
+            }
+            sb.append("result: ").append(fresh == null ? "null" : fresh.toString()).append("\n");
             try (FileOutputStream out = new FileOutputStream(file)) {
                 out.write(sb.toString().getBytes(StandardCharsets.UTF_8));
             }
