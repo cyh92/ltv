@@ -3,13 +3,21 @@ package com.fongmi.android.tv.utils;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.bean.Site;
 import com.github.catvod.utils.Prefers;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.reflect.TypeToken;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 public class ScriptManager {
@@ -135,10 +143,99 @@ public class ScriptManager {
         if (fingerprint != null && fingerprint.equals(cachedFingerprint) && cachedSites != null) {
             return new ArrayList<>(cachedSites);
         }
+        // 0.1.147：内存没命中时先读盘。指纹对得上就用盘里的站列表，不重建 Site。
+        if (fingerprint != null) {
+            List<Site> disk = readDiskCache(fingerprint);
+            if (disk != null) {
+                cachedFingerprint = fingerprint;
+                cachedSites = new ArrayList<>(disk);
+                return new ArrayList<>(disk);
+            }
+        }
         List<Site> sites = buildSites(files);
         cachedFingerprint = fingerprint;
         cachedSites = new ArrayList<>(sites);
+        // 0.1.147：建完写盘，下次冷启动直接读。
+        if (fingerprint != null) writeDiskCache(fingerprint, files, sites);
         return sites;
+    }
+
+    // 0.1.147：扫描结果落盘（学 OK 的脚本扫描.json，但写 App 私有目录，不污染
+    // 用户的文件夹）。存指纹 + 每站的路径/修改时间/大小/key/名/api。冷启动时内存
+    // 缓存是空的，读盘命中就不用重建 130 个 Site 对象；文件增删改 → 指纹变 →
+    // 失效重扫重写。格式：{"fingerprint":"...","entries":[{"path":...,
+    // "modified":...,"size":...,"key":...,"name":...,"api":...}]}。
+    private static final String DISK_CACHE = "script_scan.json";
+
+    private File diskCacheFile() {
+        try {
+            return new File(App.get().getFilesDir(), DISK_CACHE);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void writeDiskCache(String fingerprint, List<File> files, List<Site> sites) {
+        try {
+            File out = diskCacheFile();
+            if (out == null) return;
+            Map<String, File> byPath = new HashMap<>();
+            for (File file : files) byPath.put(file.getAbsolutePath(), file);
+            JsonObject root = new JsonObject();
+            root.addProperty("fingerprint", fingerprint);
+            JsonArray entries = new JsonArray();
+            for (Site site : sites) {
+                String api = site.getApi();
+                if (api == null || !api.startsWith("file://")) continue;
+                File file = byPath.get(api.substring(7));
+                if (file == null) continue;
+                JsonObject entry = new JsonObject();
+                entry.addProperty("path", file.getAbsolutePath());
+                entry.addProperty("modified", file.lastModified());
+                entry.addProperty("size", file.length());
+                entry.addProperty("key", site.getKey());
+                entry.addProperty("name", site.getName());
+                entry.addProperty("api", api);
+                entries.add(entry);
+            }
+            root.add("entries", entries);
+            try (FileOutputStream os = new FileOutputStream(out)) {
+                os.write(App.gson().toJson(root).getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private List<Site> readDiskCache(String fingerprint) {
+        try {
+            File in = diskCacheFile();
+            if (in == null || !in.isFile()) return null;
+            String text;
+            try (FileInputStream is = new FileInputStream(in); ByteArrayOutputStream os = new ByteArrayOutputStream()) {
+                byte[] buffer = new byte[8192];
+                int n;
+                while ((n = is.read(buffer)) != -1) os.write(buffer, 0, n);
+                text = new String(os.toByteArray(), StandardCharsets.UTF_8);
+            }
+            JsonObject root = App.gson().fromJson(text, JsonObject.class);
+            if (root == null || !root.has("fingerprint")) return null;
+            if (!fingerprint.equals(root.get("fingerprint").getAsString())) return null;
+            JsonArray entries = root.getAsJsonArray("entries");
+            if (entries == null) return null;
+            List<Site> sites = new ArrayList<>();
+            for (JsonElement element : entries) {
+                JsonObject entry = element.getAsJsonObject();
+                JsonObject object = new JsonObject();
+                object.addProperty("key", entry.get("key").getAsString());
+                object.addProperty("name", entry.get("name").getAsString());
+                object.addProperty("type", 3);
+                object.addProperty("api", entry.get("api").getAsString());
+                sites.add(Site.objectFrom(object, ""));
+            }
+            return sites;
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private String fingerprint(List<File> files) {

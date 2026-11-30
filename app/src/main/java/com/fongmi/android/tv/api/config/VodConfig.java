@@ -28,6 +28,7 @@ import com.github.catvod.runtime.NodeRuntimeApi;
 import com.github.catvod.utils.Crypto;
 import com.github.catvod.utils.Decoder;
 import com.github.catvod.utils.Json;
+import com.github.catvod.utils.Task;
 import com.google.gson.JsonObject;
 
 import java.util.ArrayList;
@@ -246,6 +247,35 @@ public class VodConfig extends BaseConfig {
     protected void postEvent() {
         super.postEvent();
         ConfigEvent.vod();
+        // 0.1.147：配置加载成功就预热首页源的爬虫实例（见 warmupHomeSpider）。
+        // 这里是 BaseConfig 后台加载线程、提交刚完成，预热和随后到来的首页拉取并行。
+        warmupHomeSpider();
+    }
+
+    /**
+     * 0.1.147：首页源爬虫实例预热（最重要的一项，学 OK/J/I 的做法）。
+     * 配置加载成功后，在后台线程把当前首页源的爬虫实例建出来（只建实例、不拉首页）。
+     * py 源的实例创建会初始化 Python 运行时、加载 .py 文件——冷启动第一次拉首页慢
+     * 就卡在这里；jar 源的实例创建走 JarLoader 的 DexClassLoader。建完爬虫缓存在
+     * loader 里，紧接着的首页拉取直接取现成的，不用现初始化。
+     * 只预热首页源一个，不预热全部源；失败只记日志，不弹 toast、不影响首页。
+     * 触发点：postEvent()（在线接口）与 ConfigManager.activateLocal()
+     * （文件夹/单文件接口）。内部用 Task.execute 走后台线程，任何线程调都安全。
+     */
+    public void warmupHomeSpider() {
+        Site home = getHome();
+        if (home == null || home.isEmpty() || home.getType() != 3) return;
+        final String key = home.getKey();
+        final String api = home.getApi();
+        final String ext = home.getExt();
+        final String jar = home.getJar();
+        Task.execute(() -> {
+            try {
+                BaseLoader.get().warmupSpider(key, api, ext, jar);
+            } catch (Throwable e) {
+                Log.i(TAG, "warmup spider failed key=" + key + " " + e);
+            }
+        });
     }
 
     @Override

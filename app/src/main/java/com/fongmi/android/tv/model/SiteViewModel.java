@@ -36,7 +36,6 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -172,29 +171,11 @@ public class SiteViewModel extends ViewModel {
                 }
             } else error.printStackTrace();
         }), MoreExecutors.directExecutor());
-        // 0.1.146：首页拉取看门狗。py 爬虫的网络请求挂住时，Task 的 30 秒超时不一定能
-        // 中断它（阻塞的 socket 不响应中断），首页会空白转圈超过 65 秒。
-        // 这里加一个独立的 15 秒看门狗：到时这个世代的请求还在 homeFutures 里（没回来），
-        // 就直接给一句超时提示（走 handleError，界面显示可重试的报错，不再空白转圈）。
-        // 看门狗只看 future 还在不在，不碰 py 调用本身；到时已回来就不触发。
-        final int watchEpoch = epoch;
-        final String watchKey = key;
-        final Site watchHome = home;
-        final FluentFuture<Result> watchFuture = future;
-        Task.scheduler().schedule(() -> {
-            if (watchEpoch != homeEpoch.get() || !isCurrentHome(watchHome)) return;
-            boolean pending;
-            synchronized (homeFutures) {
-                pending = homeFutures.contains(watchFuture);
-            }
-            if (!pending) return;
-            watchFuture.cancel(true);
-            if (!hasHomeCache(watchKey)) {
-                handleError(TaskType.RESULT, result, new TimeoutException("home fetch timed out after 15s"));
-            } else {
-                App.post(() -> Notify.show(ResUtil.getString(R.string.error_home_keep_cache)));
-            }
-        }, 15, TimeUnit.SECONDS);
+        // 0.1.147：删掉 0.1.146 的世代号看门狗（见 VodFragment 的界面层看门狗）。
+        // 根因：冷启动时 homeContent() 会连调好几次，每次世代号 +1、旧请求被取消，
+        // 看门狗每次都被新世代顶掉——到 15 秒时没有一个看门狗的世代号还对得上，
+        // run171 录屏里 55 秒空白、超时提示一次都没出来。看门狗改到界面层按
+        // “界面上有没有内容”判，不看世代号、不看 future，连调也顶不掉它。
     }
 
     private void removeHomeFuture(ListenableFuture<?> future) {

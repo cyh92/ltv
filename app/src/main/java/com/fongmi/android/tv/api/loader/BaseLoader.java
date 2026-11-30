@@ -22,6 +22,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import dalvik.system.DexClassLoader;
@@ -35,6 +38,43 @@ public class BaseLoader {
     private volatile JsLoader jsLoader;
     // 0.1.104：网页嗅探引擎。
     private volatile WebLoader webLoader;
+
+    // 0.1.147：爬虫预热登记（学 J 的调用等待）。某 key 的爬虫正在后台预热时，
+    // 后来的取爬虫调用等它一会儿（最多 3 秒，可中断），而不是重复初始化；
+    // 等不到就走正常取爬虫路径，不抛错。预热方建完调 finishWarmup 解除登记。
+    private final Map<String, CountDownLatch> warming = new ConcurrentHashMap<>();
+
+    public void beginWarmup(String key) {
+        warming.putIfAbsent(key, new CountDownLatch(1));
+    }
+
+    public void finishWarmup(String key) {
+        CountDownLatch latch = warming.remove(key);
+        if (latch != null) latch.countDown();
+    }
+
+    private void awaitWarmup(String key) {
+        CountDownLatch latch = warming.get(key);
+        if (latch == null) return;
+        try {
+            latch.await(3, TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * 0.1.147：预热入口。登记后直接建爬虫（不走 awaitWarmup，避免自己等自己），
+     * 建完解除登记。只建实例、不拉首页；失败由调用方静默处理。
+     */
+    public Spider warmupSpider(String key, String api, String ext, String jar) {
+        beginWarmup(key);
+        try {
+            return getSpiderInternal(key, api, ext, jar);
+        } finally {
+            finishWarmup(key);
+        }
+    }
 
     private BaseLoader() {
         jarLoader = new JarLoader();
@@ -168,6 +208,12 @@ public class BaseLoader {
     }
 
     public Spider getSpider(String key, String api, String ext, String jar) {
+        // 0.1.147：这个 key 的爬虫正在后台预热时，先等它一会儿再取（见 warming）。
+        awaitWarmup(key);
+        return getSpiderInternal(key, api, ext, jar);
+    }
+
+    private Spider getSpiderInternal(String key, String api, String ext, String jar) {
         // 0.1.104：web: 放第一位，防止 web URL 里含 .js 被误判成 JS 爬虫。
         if (isWeb(api)) {
             return getWebLoader().getSpider(key, api, ext);

@@ -14,6 +14,7 @@ import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewbinding.ViewBinding;
 
+import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Class;
@@ -77,6 +78,32 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     private Class mFocusedType;
     private final Set<String> mObservedSections = new HashSet<>();
     private boolean mAutoFirst = true;
+
+    // 0.1.147：界面层首页看门狗。只看“界面上有没有内容”，不看世代号、不看 future，
+    // 所以 homeContent() 连调也顶不掉它。15 秒从第一次等开始算（mHomeWaiting 守着，
+    // 等着的时候再调 homeContent() 不重置计时）；到时转圈还在、适配器里没内容，
+    // 就给一句超时提示并停掉转圈，点已选中的 tab 可重试（0.1.146 的点 tab 重载已在）。
+    // 有内存/磁盘缓存已显示内容时转圈已关，不触发。
+    private boolean mHomeWaiting;
+    private final Runnable mHomeWatchdog = () -> {
+        mHomeWaiting = false;
+        if (!isAdded() || mBinding == null) return;
+        if (mBinding.progress.getRoot().getVisibility() == View.VISIBLE && mAdapter.getItemCount() == 0) {
+            hideProgress();
+            Notify.show(getString(R.string.error_load_timeout));
+        }
+    };
+
+    private void armHomeWatchdog() {
+        if (mHomeWaiting) return;
+        mHomeWaiting = true;
+        App.post(mHomeWatchdog, 15000);
+    }
+
+    private void disarmHomeWatchdog() {
+        mHomeWaiting = false;
+        App.removeCallbacks(mHomeWatchdog);
+    }
 
     public static VodFragment newInstance() {
         return new VodFragment();
@@ -180,6 +207,8 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     }
 
     private void setAdapter(Result result) {
+        // 0.1.147：不管成功失败空结果，首页回来了就不用再等，看门狗撤掉。
+        disarmHomeWatchdog();
         // 0.1.126：加载失败（有报错信息、没分类也没内容）时不动旧内容，只关转圈——
         // 报错 toast 已经由 ViewModel 发了，旧内容留着等回退加载完成再换；直接清空
         // 会闪一下空白。成功/空结果正常整体替换（addAll 现在先清后加）。
@@ -234,7 +263,15 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         // 0.1.117：片源条显示当前首页源名。加载中 home 为空时保留上一次显示，不闪空白；
         // 顶栏标题现在是静态“烛龙”，0.1.111 的“烛龙＋空白”问题已不存在。
         Site home = getHome();
-        if (TextUtils.isEmpty(home.getName())) return;
+        if (TextUtils.isEmpty(home.getName())) {
+            // 0.1.147：启动快照（轻量版）。冷启动第一帧配置还没加载完、首页源未知时，
+            // 片源条先显示这个接口上次记下的源名，不留空白；配置到了 setSourceBar 会再刷
+            // 一次，换成真实的源名，不覆盖新配置。没记过名时仍留空，和原来一样。
+            String lastName = lastHomeSiteName();
+            if (!TextUtils.isEmpty(lastName)) mBinding.sourceName.setText(getString(R.string.site_source, lastName));
+            mBinding.sourceDot.setVisibility(View.GONE);
+            return;
+        }
         mBinding.sourceName.setText(getString(R.string.site_source, home.getName()));
 
         // 健康点：与 SiteAdapter.onBindViewHolder 同款逻辑；key 为空（加载中的空 Site）时不查。
@@ -249,6 +286,13 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         }
         mBinding.sourceDot.setVisibility(grade == SourceChecker.GRADE_NONE ? View.GONE : View.VISIBLE);
         if (grade != SourceChecker.GRADE_NONE) mBinding.sourceDot.setBackgroundTintList(ColorStateList.valueOf(SourceChecker.gradeColor(grade)));
+    }
+
+    /** 0.1.147：这个接口上次记下的首页源名（用户亲手选源时记的，见 ConfigManager.recordLastHomeSite）。 */
+    private String lastHomeSiteName() {
+        ConfigManager.Sub active = ConfigManager.getActiveSub();
+        if (active == null || TextUtils.isEmpty(active.link)) return null;
+        return ConfigManager.getLastHomeSiteNameByLink(active.link);
     }
 
     private void refreshIfaceTabs() {
@@ -424,6 +468,8 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         // 就先清空，又是一段空白。没内存缓存时上面已经清过了（旧内容是错源的，不能留）。
         mAutoFirst = true;
         mViewModel.homeContent();
+        // 0.1.147：等首页时把界面层看门狗挂上（15 秒没内容就给提示，见 armHomeWatchdog）。
+        armHomeWatchdog();
     }
 
     public Result getResult() {
@@ -548,6 +594,8 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        // 0.1.147：界面没了，看门狗撤掉，不留野回调。
+        disarmHomeWatchdog();
         EventBus.getDefault().unregister(this);
     }
 }
