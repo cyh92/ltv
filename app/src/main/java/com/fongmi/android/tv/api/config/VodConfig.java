@@ -245,11 +245,14 @@ public class VodConfig extends BaseConfig {
 
     @Override
     protected void postEvent() {
-        super.postEvent();
-        ConfigEvent.vod();
+        // 0.1.148：预热登记挪到发事件之前（原来在事件之后）。事件一发，首页拉取就可能调
+        // getSpider，预热还没登记、awaitWarmup 看不到 latch，等于没等。先登记再发事件。
+        // warmupHomeSpider 内部走 Task.execute 异步、自己 catch 住异常只记日志，调了就返回。
         // 0.1.147：配置加载成功就预热首页源的爬虫实例（见 warmupHomeSpider）。
         // 这里是 BaseConfig 后台加载线程、提交刚完成，预热和随后到来的首页拉取并行。
         warmupHomeSpider();
+        super.postEvent();
+        ConfigEvent.vod();
     }
 
     /**

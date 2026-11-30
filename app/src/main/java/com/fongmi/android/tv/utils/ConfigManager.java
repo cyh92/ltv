@@ -430,11 +430,15 @@ public class ConfigManager {
         // 没有记录才用第一个。以前这里永远取第一个，切过去就重置。
         Site home = lastHomeSite(sub, sites);
         VodConfig.get().setLocalSites(sites, home);
-        ConfigEvent.vod();
-        callback.success();
         // 0.1.147：文件夹/单文件接口没有 VodConfig.load，postEvent 不走，
         // 在这里预热首页源爬虫（和在线接口的 postEvent 触发点同款）。
+        // 0.1.148：挪到发事件之前（原来在事件之后）。事件一发，首页拉取就可能调 getSpider，
+        // 预热还没登记、awaitWarmup 看不到 latch，等于没等。先登记再发事件。
+        // warmupHomeSpider 内部走 Task.execute 异步、自己 catch 住异常只记日志，调了就返回，
+        // 不会拖住这条同步链。
         VodConfig.get().warmupHomeSpider();
+        ConfigEvent.vod();
+        callback.success();
     }
 
     /** 0.1.141：这个本地接口上次选的首页源（还在列表里才算）。按顺序试：① UUID 记的 key；② link 记的 key；③ link 记的名字（文件改名、key 变了时按名字找回）；④ 共享配置里存着的首页 key（切本地源时也会写进配置）。都对不上才回第一个。 */

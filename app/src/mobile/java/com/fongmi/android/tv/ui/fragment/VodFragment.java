@@ -105,6 +105,13 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         App.removeCallbacks(mHomeWatchdog);
     }
 
+    // 0.1.148：首页拉取已发起标志。冷启动补拉（requestHomeIfEmpty）只在“从没拉过”时才拉——
+    // 在线接口的事件从后台线程来，注册后能收到，事件先到就把这位置上，补拉跳过，不重复拉。
+    private boolean mHomeRequested;
+
+    // 0.1.148：冷启动补拉的回调（排到主线程队尾，见 initView）。存成字段，onDestroyView 里能撤掉。
+    private final Runnable mRequestHomeIfEmpty = () -> requestHomeIfEmpty();
+
     public static VodFragment newInstance() {
         return new VodFragment();
     }
@@ -134,6 +141,11 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         showProgress();
         setSourceBar();
         refreshIfaceTabs();
+        // 0.1.148：冷启动补拉，排到主线程队尾。文件夹接口冷启动时配置在 onCreate 里同步发
+        // ConfigEvent.vod()，那时 fragment 还没注册，事件丢了，homeContent() 一次都没调过——
+        // 40 秒空白转圈。view 建好、注册完后补一次（见 requestHomeIfEmpty）；排到队尾是让
+        // 已排队的事件投递先跑，在线接口的事件从后台线程来、注册后能收到，先跑就不会重复拉。
+        App.post(mRequestHomeIfEmpty);
     }
 
     @Override
@@ -451,6 +463,8 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     }
 
     private void homeContent() {
+        // 0.1.148：拉过就记下来，冷启动补拉（requestHomeIfEmpty）看到就不再补，不重复拉。
+        mHomeRequested = true;
         exitFocused();
         showProgress();
         setFabVisible();
@@ -470,6 +484,25 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         mViewModel.homeContent();
         // 0.1.147：等首页时把界面层看门狗挂上（15 秒没内容就给提示，见 armHomeWatchdog）。
         armHomeWatchdog();
+    }
+
+    /**
+     * 0.1.148：冷启动补拉（只拉一次）。文件夹接口冷启动时配置在 onCreate 里同步发
+     * ConfigEvent.vod()，那时 fragment 还没注册，事件丢了，之后没人再调 homeContent()。
+     * 这里在 view 建好后补一次。满足才拉：fragment 还在、界面上没内容、转圈还开着、
+     * 之前没拉过、当前接口是本地接口（文件夹/单文件）。本地接口的配置在 onCreate 里
+     * 同步加载好（ConfigManager.loadVodOnBoot → activateLocal），到 initView 时已定，
+     * 所以不用再等事件；在线接口的事件从后台线程来，注册后能收到，交给事件，不在这里
+     * 重复拉。空文件夹也拉——homeContent 会走到终态（空结果/报错），不再无限转圈。
+     */
+    private void requestHomeIfEmpty() {
+        if (!isAdded() || mBinding == null || mAdapter == null) return;
+        if (mHomeRequested) return;
+        if (mAdapter.getItemCount() > 0) return;
+        if (mBinding.progress.getRoot().getVisibility() != View.VISIBLE) return;
+        ConfigManager.Sub active = ConfigManager.getActiveSub();
+        if (active == null || !(active.isFolder() || active.isFile())) return;
+        homeContent();
     }
 
     public Result getResult() {
@@ -596,6 +629,8 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         super.onDestroyView();
         // 0.1.147：界面没了，看门狗撤掉，不留野回调。
         disarmHomeWatchdog();
+        // 0.1.148：补拉回调也撤掉（view 重建时 initView 会重新排一个）。
+        App.removeCallbacks(mRequestHomeIfEmpty);
         EventBus.getDefault().unregister(this);
     }
 }
