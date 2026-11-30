@@ -66,6 +66,11 @@ public class Result implements Parcelable {
     private transient File torrentFile;
     private transient boolean direct;
 
+    // 0.1.158：首页内容的“身份证”——它属于哪个接口 + 哪个首页源（activeId + "|" + 首页源 key）。
+    // 不序列化、不进 Parcel，只在内存里跟着这份 Result 走；界面按它显示/拉分区，
+    // 不再到处读随时会变的全局首页。ViewModel 每次贴首页内容之前写上。
+    private transient String homeCacheKey;
+
     @SerializedName("msg")
     @JsonAdapter(MsgAdapter.class)
     private String msg;
@@ -341,6 +346,15 @@ public class Result implements Parcelable {
 
     public void setKey(String key) {
         this.key = key;
+    }
+
+    // 0.1.158：首页内容的身份证（activeId + "|" + 首页源 key），没有就是 ""。
+    public String getHomeCacheKey() {
+        return TextUtils.isEmpty(homeCacheKey) ? "" : homeCacheKey;
+    }
+
+    public void setHomeCacheKey(String homeCacheKey) {
+        this.homeCacheKey = homeCacheKey;
     }
 
     public Long getPosition() {

@@ -145,6 +145,12 @@ public class SiteApi {
     public static Result categoryContent(@NonNull String key, @NonNull String tid, @NonNull String page, boolean filter, @NonNull HashMap<String, String> extend) throws Exception {
         SpiderDebug.log("category", "key=%s,tid=%s,page=%s,filter=%s,extend=%s", key, tid, page, filter, extend);
         Site site = VodConfig.get().getSite(key);
+        // 0.1.158：空源直接回空，不拿空地址调网络。后台线程按 key 找源时，
+        // 配置可能刚被清掉、找回来的是空源，空地址传给 OkHttp 就报 NullPointerException
+        // （这次的 4 个 load-error 文件都是这条路）。0.1.152 只守了首页拉取，没守分区拉取。
+        if (site == null || site.isEmpty() || (site.getType() != 4 && TextUtils.isEmpty(site.getApi()))) {
+            return Result.empty();
+        }
         boolean spider = isSpider(site);
         String categoryContent;
         if (spider) {

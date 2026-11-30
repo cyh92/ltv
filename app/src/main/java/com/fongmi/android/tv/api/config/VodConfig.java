@@ -369,6 +369,15 @@ public class VodConfig extends BaseConfig {
                 Log.i("VodSwitch", "discard url=" + config.getUrl() + " currentUrl=" + (this.config == null ? "" : this.config.getUrl()));
                 return;
             }
+            // 0.1.158：再核对一次——当前接口是文件夹/单文件时，在飞的在线配置提交直接丢弃。
+            // 切文件夹不改 this.config，isSameConfig 拦不住晚回来的在线提交：cancel() 只停
+            // Node 运行时、不停后台的配置加载线程，提交后首页就被翻回在线接口。
+            // 恢复用的空配置（Config.vod()，没有真实地址）不受影响，照常提交。
+            ConfigManager.Sub active = ConfigManager.getActiveSub();
+            if (active != null && (active.isFolder() || active.isFile()) && config != null && !config.isEmpty()) {
+                Log.i("VodSwitch", "discard url=" + config.getUrl() + " active is local folder/file");
+                return;
+            }
             Log.i("VodSwitch", "commit url=" + config.getUrl() + " homeKey=" + (staged.home == null ? "null" : staged.home.getKey()) + " resetHomeUsed=" + staged.resetHomeUsed);
             commit(staged);
         }

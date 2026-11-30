@@ -134,6 +134,10 @@ public class SiteViewModel extends ViewModel {
         try {
             Result disk = HomeResultCache.get(cacheKey);
             if (disk != null) {
+                // 0.1.158：贴上去之前写上这份内容的身份证（就是读缓存用的 key），
+                // 界面按它显示/拉分区。以前不带身份证，贴上去时首页刚被清掉，
+                // 分区拿空 key 去拉，报 NullPointerException。
+                disk.setHomeCacheKey(cacheKey);
                 homeCache.putIfAbsent(cacheKey, disk);
                 result.postValue(disk);
             }
@@ -154,7 +158,11 @@ public class SiteViewModel extends ViewModel {
         String key = homeCacheKey(home);
         Result cached = homeCache.get(key);
         // 先显示缓存（切回已打开过的接口秒出内容），同时一定再拉一次新的，回来后更新缓存并刷新界面。
-        if (cached != null) result.postValue(cached);
+        // 0.1.158：贴之前写上身份证（就是这份缓存的 key），界面按它显示/拉分区。
+        if (cached != null) {
+            cached.setHomeCacheKey(key);
+            result.postValue(cached);
+        }
         // 0.1.154：去重。同一 key 的加载已在跑、又不是强制重载，直接返回——
         // 不增世代号、不取消旧 future、不动兜底计时。冷启动连调几次都只认第一次，
         // 30 秒超时和 8 秒兜底都从第一次开始算，不被重置。
@@ -207,6 +215,8 @@ public class SiteViewModel extends ViewModel {
                 // 0.1.150：诊断用——切文件夹后磁盘到底命中没命中，下次看 logcat 的 HomeCache 行就知道。
                 Log.i("HomeCache", "disk " + (disk != null ? "hit" : "miss") + " key=" + key);
                 if (disk != null && isCurrentHome(home)) {
+                    // 0.1.158：贴之前写上身份证（就是读磁盘用的 key），界面按它显示/拉分区。
+                    disk.setHomeCacheKey(key);
                     if (homeCache.putIfAbsent(key, disk) == null) {
                         result.postValue(disk);
                         diskHit = true;
@@ -294,6 +304,9 @@ public class SiteViewModel extends ViewModel {
                         return;
                     }
                 }
+                // 0.1.158：贴上去之前写上这份内容的身份证（就是这次加载的 key），
+                // 界面按它显示/拉分区，不再读全局首页。
+                if (fresh != null) fresh.setHomeCacheKey(key);
                 result.postValue(fresh);
             }
         }, error -> {

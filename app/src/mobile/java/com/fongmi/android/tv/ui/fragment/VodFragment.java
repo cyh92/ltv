@@ -79,6 +79,10 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     private final Set<String> mObservedSections = new HashSet<>();
     private boolean mAutoFirst = true;
 
+    // 0.1.158：当前显示的那份首页内容属于哪个首页源（从 Result 的身份证里取）。
+    // setAdapter / loadSection / 片源条都按它走，不再读随时会变的全局首页。
+    private String mDisplayedHomeKey;
+
     // 0.1.147：界面层首页看门狗。只看“界面上有没有内容”，不看世代号、不看 future，
     // 所以 homeContent() 连调也顶不掉它。15 秒从第一次等开始算（mHomeWaiting 守着，
     // 等着的时候再调 homeContent() 不重置计时）；到时转圈还在、适配器里没内容，
@@ -229,12 +233,15 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
             return;
         }
         mAdapter.addAll(mResult = result);
+        // 0.1.158：按这份内容自己的身份证（接口 + 首页源）定分区、拉分区。
+        // 身份证没有（空结果、老缓存）才回退到全局首页；全局首页也是空的就跳过分区拉取。
+        mDisplayedHomeKey = displayedHomeKey(result);
         List<Class> types = new ArrayList<>();
         for (int i = 0; i < mAdapter.getItemCount(); i++) types.add(mAdapter.get(i));
-        mSectionAdapter.setSections(getHome().getKey(), types);
+        mSectionAdapter.setSections(mDisplayedHomeKey == null ? "" : mDisplayedHomeKey, types);
         for (Class type : types) {
             if (type.isHome()) mSectionAdapter.setSectionItems(type, result.getList());
-            else loadSection(type);
+            else loadSection(type, mDisplayedHomeKey);
         }
         setFabVisible();
         hideProgress();
@@ -246,12 +253,28 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         }
     }
 
-    private void loadSection(Class type) {
+    // 0.1.158：从 Result 的身份证里取出首页源 key（身份证是 activeId + "|" + 首页源 key）。
+    // 没有身份证时回退到全局首页；全局首页也没有时返回 null（调用方跳过分区拉取）。
+    private String displayedHomeKey(Result result) {
+        String tag = result == null ? null : result.getHomeCacheKey();
+        if (!TextUtils.isEmpty(tag)) {
+            int sep = tag.indexOf('|');
+            if (sep >= 0 && sep + 1 < tag.length()) return tag.substring(sep + 1);
+            if (sep < 0) return tag;
+        }
+        Site home = getHome();
+        return home == null || home.isEmpty() ? null : home.getKey();
+    }
+
+    private void loadSection(Class type, String homeKey) {
+        // 0.1.158：身份证是空的就跳过，不拿空地址调网络——这就是这次 NullPointerException 的调用点。
+        // 以前这里读全局首页，首页刚被清掉时 key 是空的，空源传给 OkHttp 就崩。
+        if (TextUtils.isEmpty(homeKey)) return;
         SiteViewModel vm = new ViewModelProvider(this).get("section_" + type.getTypeId(), SiteViewModel.class);
         if (mObservedSections.add(type.getTypeId())) {
             vm.getResult().observe(getViewLifecycleOwner(), result -> onSectionResult(type, result));
         }
-        vm.categoryContent(getHome().getKey(), type.getTypeId(), "1", true, getExtend(type));
+        vm.categoryContent(homeKey, type.getTypeId(), "1", true, getExtend(type));
     }
 
     private void onSectionResult(Class type, Result result) {
@@ -274,7 +297,14 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     private void setSourceBar() {
         // 0.1.117：片源条显示当前首页源名。加载中 home 为空时保留上一次显示，不闪空白；
         // 顶栏标题现在是静态“烛龙”，0.1.111 的“烛龙＋空白”问题已不存在。
-        Site home = getHome();
+        // 0.1.158：先按当前显示的那份内容的身份证查源名（和海报是同一个源），
+        // 查不到再回退到全局首页 / 上次记下的源名。
+        Site home = null;
+        if (!TextUtils.isEmpty(mDisplayedHomeKey)) {
+            Site shown = VodConfig.get().getSite(mDisplayedHomeKey);
+            if (shown != null && !shown.isEmpty() && !TextUtils.isEmpty(shown.getName())) home = shown;
+        }
+        if (home == null) home = getHome();
         if (TextUtils.isEmpty(home.getName())) {
             // 0.1.147：启动快照（轻量版）。冷启动第一帧配置还没加载完、首页源未知时，
             // 片源条先显示这个接口上次记下的源名，不留空白；配置到了 setSourceBar 会再刷
@@ -455,7 +485,9 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     private void enterFocused(Class type) {
         exitFocused();
         mFocusedType = type;
-        mFocused = FolderFragment.newInstance(getHome().getKey(), type, 4);
+        // 0.1.158：进分类页用当前显示的那份内容的首页源（和海报是同一个源），没有才用全局首页。
+        String homeKey = !TextUtils.isEmpty(mDisplayedHomeKey) ? mDisplayedHomeKey : getHome().getKey();
+        mFocused = FolderFragment.newInstance(homeKey, type, 4);
         getChildFragmentManager().beginTransaction().replace(R.id.focusedContainer, mFocused).commit();
         mBinding.focusedContainer.setVisibility(View.VISIBLE);
         mBinding.sections.setVisibility(View.GONE);
