@@ -81,6 +81,11 @@ public class SiteApi {
 
     @NonNull
     public static Result homeContent(@NonNull Site site) throws Exception {
+        // 0.1.152：空源不进网络。没有 key/名的空源，或（非 type-4 的）没有地址的源，
+        // 直接返回空结果。以前走到 else 分支拿空地址调 OkHttp，抛一句截断的
+        // IllegalArgumentException（“no scheme”），首页还空白（run184）。
+        if (site.isEmpty()) return Result.empty();
+        if (site.getType() != 4 && TextUtils.isEmpty(site.getApi())) return Result.empty();
         Result result;
         if (isSpider(site)) {
             Spider spider = site.recent().spider();

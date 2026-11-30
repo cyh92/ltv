@@ -443,7 +443,9 @@ public class ConfigManager {
 
     /** 0.1.141：这个本地接口上次选的首页源（还在列表里才算）。按顺序试：① UUID 记的 key；② link 记的 key；③ link 记的名字（文件改名、key 变了时按名字找回）；④ 共享配置里存着的首页 key（切本地源时也会写进配置）。都对不上才回第一个。 */
     private static Site lastHomeSite(Sub sub, List<Site> sites) {
-        if (sites.isEmpty()) return new Site();
+        // 0.1.152：没有源时返回 null，不再塞一个空源。空源会被当成真源去加载，
+        // 拿空地址调网络就报“no scheme”，首页还空白（run184）。
+        if (sites == null || sites.isEmpty()) return null;
         String key = getLastHomeSiteKey(sub.id);
         if (key == null) key = getLastHomeSiteKeyByLink(sub.link);
         if (key != null) {
@@ -458,7 +460,9 @@ public class ConfigManager {
         if (!TextUtils.isEmpty(cfgHome)) {
             for (Site site : sites) if (cfgHome.equals(site.getKey())) return site;
         }
-        return sites.get(0);
+        // 兜底：取第一个有真实地址的源，跳过空地址的（xu 问：第一个是空的怎么办）。
+        for (Site site : sites) if (!TextUtils.isEmpty(site.getApi())) return site;
+        return null;
     }
 
     /** 0.1.126：文件夹/单文件接口自己的源（与 VodConfig.initSite 里本地脚本那段同款过滤/重命名/同步）。 */

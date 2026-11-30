@@ -189,7 +189,21 @@ public class VodConfig extends BaseConfig {
     public void setLocalSites(List<Site> sites, Site home) {
         this.sites = sites == null ? Collections.emptyList() : sites;
         resetHome = false;
-        setHome(getConfig(), home == null ? new Site() : home, true);
+        // 0.1.152：home 为空时不再塞一个空源（run184：空源会被当成真源去加载，拿空地址调网络报“no scheme”）。
+        // 先找第一个有真实地址的源；一个都没有就把 home 置空，不设假源。
+        if (home == null || home.isEmpty()) {
+            home = null;
+            for (Site site : this.sites) {
+                if (site != null && !TextUtils.isEmpty(site.getApi())) { home = site; break; }
+            }
+        }
+        if (home != null) {
+            setHome(getConfig(), home, true);
+        } else {
+            this.home = null;
+            getConfig().setHome("");
+            getConfig().save();
+        }
     }
 
     public VodConfig init() {
