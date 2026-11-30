@@ -161,6 +161,20 @@ public class ScriptManager {
         return sites;
     }
 
+    // 0.1.156：强制重扫。localSites 回空时调一次：清掉内存缓存和磁盘缓存，
+    // 下次 scan() 从头建 Site。否则一份空的缓存结果（指纹没变）会一直回空，
+    // 首页源跟着空、兜底也没东西可换（run197/run198）。
+    public synchronized List<Site> rescan() {
+        cachedFingerprint = null;
+        cachedSites = null;
+        try {
+            File cache = diskCacheFile();
+            if (cache != null && cache.isFile()) cache.delete();
+        } catch (Exception ignored) {
+        }
+        return scan();
+    }
+
     // 0.1.147：扫描结果落盘（学 OK 的脚本扫描.json，但写 App 私有目录，不污染
     // 用户的文件夹）。存指纹 + 每站的路径/修改时间/大小/key/名/api。冷启动时内存
     // 缓存是空的，读盘命中就不用重建 130 个 Site 对象；文件增删改 → 指纹变 →

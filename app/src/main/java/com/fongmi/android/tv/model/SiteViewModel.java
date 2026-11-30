@@ -234,6 +234,10 @@ public class SiteViewModel extends ViewModel {
                     logEmptyHome(home, fresh);
                     App.removeCallbacks(fallbackRunnable);
                     fallbackLoadDone = true;
+                    // 0.1.156：首页源本身就是空的（文件夹没扫到源），明说，别只弹“无内容”。
+                    // run197/run198：空首页源时有时无，兜底也没东西可换，用户只看到空白+“无内容”，
+                    // 不知道是文件夹没扫到源。
+                    boolean noHome = home == null || home.isEmpty();
                     if (hasHomeCache(key)) {
                         final String toast = ResUtil.getString(R.string.error_home_keep_cache) + "：无内容";
                         App.post(() -> Notify.show(toast));
@@ -242,8 +246,9 @@ public class SiteViewModel extends ViewModel {
                         return;
                     } else {
                         fallbackActive = false;
-                        result.postValue(Result.error("无内容"));
-                        App.post(() -> Notify.show("无内容"));
+                        String msg = noHome ? "这个文件夹里没扫到源" : "无内容";
+                        result.postValue(Result.error(msg));
+                        App.post(() -> Notify.show(msg));
                     }
                     return;
                 }

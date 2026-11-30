@@ -426,6 +426,13 @@ public class ConfigManager {
         callback.start();
         VodConfig.get().cancel();
         List<Site> sites = localSites(sub);
+        // 0.1.156：扫回空时强制重扫一次再试。扫描缓存（内存/磁盘）可能存了一份空结果，
+        // 指纹没变就一直回空，首页源跟着空、兜底也没东西可换（run197/run198：空首页源
+        // 时有时无，删了重加能好就是因为重加后重新扫了一遍）。
+        if (sites.isEmpty()) {
+            ScriptManager.get().rescan();
+            sites = localSites(sub);
+        }
         // 0.1.127：首页用这个接口上次选的源（有记录、且那个源还在列表里才恢复），
         // 没有记录才用第一个。以前这里永远取第一个，切过去就重置。
         Site home = lastHomeSite(sub, sites);
@@ -468,11 +475,15 @@ public class ConfigManager {
     /** 0.1.126：文件夹/单文件接口自己的源（与 VodConfig.initSite 里本地脚本那段同款过滤/重命名/同步）。 */
     private static List<Site> localSites(Sub sub) {
         List<Site> sites = new ArrayList<>();
+        // 0.1.156：文件夹 link 尾巴可能多个斜杠，先去掉再比。否则 path.startsWith(link + "/")
+        // 一个都对不上，列表回空、首页源也空（run197/run198）。
+        String link = sub.link == null ? "" : sub.link;
+        while (link.endsWith("/")) link = link.substring(0, link.length() - 1);
         for (Site site : ScriptManager.get().scan()) {
             String path = localPath(site);
             if (path == null) continue;
-            if (sub.isFolder() && !path.startsWith(sub.link + "/")) continue;
-            if (sub.isFile() && !path.equals(sub.link)) continue;
+            if (sub.isFolder() && !path.startsWith(link + "/")) continue;
+            if (sub.isFile() && !path.equals(link)) continue;
             sites.add(site);
         }
         sites.removeIf(site -> SiteOrder.isRemoved(site.getKey()) || isScriptDisabled(site) || !isSiteVisible(site));
