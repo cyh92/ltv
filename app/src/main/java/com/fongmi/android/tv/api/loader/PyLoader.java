@@ -1,12 +1,14 @@
 package com.fongmi.android.tv.api.loader;
 
 import android.net.Uri;
+import android.util.Log;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.chaquo.RuntimeEntry;
 import com.github.catvod.crawler.Spider;
 import com.github.catvod.runtime.PythonRuntime;
 
+import java.io.File;
 import java.util.Locale;
 import java.util.Map;
 
@@ -60,14 +62,25 @@ public class PyLoader extends SpiderLoader {
         if (api == null) return null;
         String lower = api.toLowerCase(Locale.ROOT);
         boolean loopback = lower.startsWith("http://127.0.0.1:") || lower.startsWith("http://localhost:") || lower.startsWith("http://[::1]:");
-        if (!loopback) return api;
-        int fileIdx = api.indexOf("/file/");
-        if (fileIdx < 0) return api;
-        String encoded = api.substring(fileIdx + "/file/".length());
-        if (encoded.isEmpty()) return api;
-        String path = Uri.decode(encoded);
-        if (!path.startsWith("/")) path = "/" + path;
-        return "file://" + path;
+        if (loopback) {
+            int fileIdx = api.indexOf("/file/");
+            if (fileIdx < 0) return api;
+            String encoded = api.substring(fileIdx + "/file/".length());
+            if (encoded.isEmpty()) return api;
+            String path = Uri.decode(encoded);
+            if (!path.startsWith("/")) path = "/" + path;
+            return "file://" + path;
+        }
+        // 0.1.151：没有 scheme 的地址（比如存坏了的本地路径）直接当成本地文件。
+        // 原来会原样交给 Python：read_source 认不出 scheme，文件又不在“内联”路径上时，
+        // 要么把地址串当代码、要么交给 OkHttp 抛 IllegalArgumentException“no scheme”，
+        // 首页空白还弹看不懂的错（run179/run180 的 4K咕噜冷启动）。文件存在就补成 file://，
+        // Python 直接读盘；文件不存在原样返回，让上层按文件找不到处理，不在这里猜。
+        if (!lower.contains("://") && new File(api).isFile()) {
+            Log.i("PyLoader", "bare path fixed to file:// api=" + api);
+            return "file://" + api;
+        }
+        return api;
     }
 
     public Object[] proxy(Map<String, String> params) throws Exception {

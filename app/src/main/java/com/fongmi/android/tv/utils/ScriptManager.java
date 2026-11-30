@@ -12,6 +12,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -230,12 +231,36 @@ public class ScriptManager {
                 object.addProperty("name", entry.get("name").getAsString());
                 object.addProperty("type", 3);
                 object.addProperty("api", entry.get("api").getAsString());
-                sites.add(Site.objectFrom(object, ""));
+                Site site = Site.objectFrom(object, "");
+                // 0.1.151：缓存里有地址对不上真实文件的站，整份缓存作废、回退到重新扫文件夹。
+                // 坏缓存不进内存，首页就不会拿坏地址去建爬虫（run179/run180：删接口重导才好，
+                // 就是因为重导重建了记录；这里让 app 自己重建，不用用户动手）。
+                if (!isLocalFileApi(site.getApi())) return null;
+                sites.add(site);
             }
             return sites;
         } catch (Exception ignored) {
             return null;
         }
+    }
+
+    // 0.1.151：盘里恢复出来的站地址必须能对应到磁盘上真实存在的文件。
+    // Site.objectFrom 会过 UrlUtil.convert，file:// 在服务器起着时会被转成本机
+    // http /file/ 地址，两种形态都要认；认不到就是缓存坏了，整份作废。
+    private static boolean isLocalFileApi(String api) {
+        if (api == null) return false;
+        int idx = api.indexOf("/file/");
+        if (idx >= 0) {
+            try {
+                String path = URLDecoder.decode(api.substring(idx + 6), "UTF-8");
+                if (new File(path).isFile()) return true;
+            } catch (Exception ignored) {
+            }
+        }
+        if (api.startsWith("file://")) {
+            return new File(api.substring(7)).isFile();
+        }
+        return false;
     }
 
     private String fingerprint(List<File> files) {

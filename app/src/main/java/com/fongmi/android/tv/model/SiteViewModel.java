@@ -327,6 +327,11 @@ public class SiteViewModel extends ViewModel {
             error.printStackTrace(pw);
             pw.flush();
             String head = "time: " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date()) + "\n";
+            // 0.1.151：诊断里记下当前首页源的 key/名/地址。爬虫加载失败时只看异常栈
+            // 不知道是哪条地址坏了（run179/run180 的“no scheme”就是缺这一行）；
+            // 下次再有这种错，把这个文件发来就能直接看到坏地址。
+            Site home = VodConfig.get().getHome();
+            if (home != null) head += "site: " + home.getKey() + " | " + home.getName() + "\napi: " + home.getApi() + "\n";
             try (FileOutputStream out = new FileOutputStream(file)) {
                 out.write((head + sw.toString()).getBytes(StandardCharsets.UTF_8));
             }
