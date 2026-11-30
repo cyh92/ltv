@@ -363,7 +363,8 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         // 0.1.145 只刷高亮不重载，首页卡住（比如冷启动转圈 65 秒）时点 tab 纹丝不动，
         // 看起来就是“点了没反应”。现在点下去就转圈重拉，和 OK 一样跟手。
         if (sub.id.equals(ConfigManager.getActiveId())) {
-            homeContent();
+            // 0.1.154：亲手点 tab 是强制重载，正在跑的加载取消重来（ViewModel 的 force=true）。
+            homeContent(true);
             return;
         }
         ConfigManager.activateVod(sub, getCallback());
@@ -491,6 +492,14 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     }
 
     private void homeContent() {
+        homeContent(false);
+    }
+
+    /**
+     * @param force true = 用户亲手点 tab 强制重载（取消在跑的加载重来）；
+     *              false = 系统触发（冷启动补拉、事件刷新），ViewModel 里同一首页源已有加载在跑时不重来。
+     */
+    private void homeContent(boolean force) {
         // 0.1.148：拉过就记下来，冷启动补拉（requestHomeIfEmpty）看到就不再补，不重复拉。
         mHomeRequested = true;
         exitFocused();
@@ -511,7 +520,7 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         // setAdapter 再整体替换（addAll 现在先清后加）。以前配置加载完、首页数据还没回来
         // 就先清空，又是一段空白。没缓存时上面已经清过了（旧内容是错源的，不能留）。
         mAutoFirst = true;
-        mViewModel.homeContent();
+        mViewModel.homeContent(force);
         // 0.1.147：等首页时把界面层看门狗挂上（15 秒没内容就给提示，见 armHomeWatchdog）。
         armHomeWatchdog();
     }

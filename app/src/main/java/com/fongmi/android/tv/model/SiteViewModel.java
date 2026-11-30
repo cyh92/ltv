@@ -78,6 +78,17 @@ public class SiteViewModel extends ViewModel {
     private volatile boolean fallbackLoadDone;
     private final Runnable fallbackRunnable = this::onFallbackTimeout;
 
+    // 0.1.154：正在跑的那次首页加载的 homeCacheKey。冷启动时 homeContent() 会连调好几次，
+    // 以前每次都增世代号、取消旧 future、重挂兜底计时——一次要 25–30 秒的加载还没跑完
+    // 就被下一次取消重来，超时/兜底永远等不到触发，回来晚了的结果还被世代号悄悄丢掉
+    // （这就是本地文件夹“有时好、有时坏、坏了还悄悄空白”的根因）。现在同一 key 的加载
+    // 已在跑时直接返回，不取消、不重算计时，让第一次加载一次跑完；只在首页源真换了、
+    // 或用户亲手点 tab 强制重载（force）时才取消重来。
+    private volatile String inFlightHomeKey;
+    // 0.1.154：在跑那次加载的世代号。回调里清标记时只认这个世代——旧加载被强制重载
+    // 取消后，它的回调回来不能清掉新加载的标记（同 key 时会误清）。
+    private volatile int inFlightEpoch = -1;
+
     public SiteViewModel() {
         result = new MutableLiveData<>();
         search = new MutableLiveData<>();
@@ -106,11 +117,25 @@ public class SiteViewModel extends ViewModel {
     }
 
     public void homeContent() {
+        homeContent(false);
+    }
+
+    /**
+     * @param force true = 用户亲手点 tab/重试，强制取消在跑的加载重来一次；
+     *              false = 系统触发（冷启动补拉、事件刷新），同一首页源已有加载在跑时直接返回。
+     */
+    public void homeContent(boolean force) {
         Site home = VodConfig.get().getHome();
         String key = homeCacheKey(home);
         Result cached = homeCache.get(key);
         // 先显示缓存（切回已打开过的接口秒出内容），同时一定再拉一次新的，回来后更新缓存并刷新界面。
         if (cached != null) result.postValue(cached);
+        // 0.1.154：去重。同一 key 的加载已在跑、又不是强制重载，直接返回——
+        // 不增世代号、不取消旧 future、不动兜底计时。冷启动连调几次都只认第一次，
+        // 30 秒超时和 8 秒兜底都从第一次开始算，不被重置。
+        if (!force && key != null && key.equals(inFlightHomeKey) && !homeFutures.isEmpty()) {
+            return;
+        }
         // 0.1.110 B(a)：首页请求不再走共享的 tasks runner（它每种类型只有一个槽，
         // 新任务会取消旧的；5 秒点一个新站、首页要 10–20 秒时，永远等不到完成）。
         // 这里直接用 Task.submit 起请求，各站的请求互不取消、先出哪个算哪个；
@@ -124,6 +149,9 @@ public class SiteViewModel extends ViewModel {
             for (ListenableFuture<?> old : homeFutures) old.cancel(true);
             homeFutures.clear();
         }
+        // 0.1.154：记下这次加载的 key 和世代号，后面重复调用靠它去重；加载结束（成功/失败回调里）再清掉。
+        inFlightHomeKey = key;
+        inFlightEpoch = epoch;
         // 0.1.153：兜底链管理。兜底换源后重进来的那次，当前首页源就是刚换到的那个，
         // 是链的延续，不重置；否则是用户手动切源/切接口/重新加载，全新的一条链，重置。
         boolean isLocal = isLocalInterface();
@@ -188,6 +216,12 @@ public class SiteViewModel extends ViewModel {
         }
         future.addCallback(Task.callback(fresh -> {
             removeHomeFuture(future);
+            // 0.1.154：这次加载跑完了，清掉在跑标记；只认这次的世代号和 key，
+            // 免得旧加载的回调清掉后一次新加载的标记（强制重载同 key 时会误清）。
+            if (epoch == inFlightEpoch && key != null && key.equals(inFlightHomeKey)) {
+                inFlightHomeKey = null;
+                inFlightEpoch = -1;
+            }
             if (epoch == homeEpoch.get() && isCurrentHome(home)) {
                 // 0.1.153：这轮加载有结果了，撤掉兜底计时、结束兜底链。
                 App.removeCallbacks(fallbackRunnable);
@@ -203,6 +237,11 @@ public class SiteViewModel extends ViewModel {
             }
         }, error -> {
             removeHomeFuture(future);
+            // 0.1.154：同上，加载结束（取消/超时/失败）都清掉在跑标记，只认这次的世代号和 key。
+            if (epoch == inFlightEpoch && key != null && key.equals(inFlightHomeKey)) {
+                inFlightHomeKey = null;
+                inFlightEpoch = -1;
+            }
             if (error instanceof CancellationException) return;
             if (epoch == homeEpoch.get() && isCurrentHome(home)) {
                 // 0.1.153：这轮加载出错了，撤掉兜底计时。
