@@ -1,5 +1,7 @@
 package com.fongmi.android.tv.model;
 
+import android.util.Log;
+
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModel;
@@ -113,6 +115,8 @@ public class SiteViewModel extends ViewModel {
         if (cached == null) {
             try {
                 Result disk = HomeResultCache.get(key);
+                // 0.1.150：诊断用——切文件夹后磁盘到底命中没命中，下次看 logcat 的 HomeCache 行就知道。
+                Log.i("HomeCache", "disk " + (disk != null ? "hit" : "miss") + " key=" + key);
                 if (disk != null && isCurrentHome(home)) {
                     if (homeCache.putIfAbsent(key, disk) == null) result.postValue(disk);
                 }
@@ -192,8 +196,8 @@ public class SiteViewModel extends ViewModel {
     /**
      * 0.1.129：当前首页源在内存缓存或磁盘缓存里有没有内容。key 必须是当前首页源的
      * homeCacheKey（activeId + 首页源 key），不错源。拉取失败/超时时用它决定要不要
-     * post error/empty——有缓存就留着缓存内容。磁盘读是同步的，只在后台线程的失败
-     * 回调里调，不在主线程调。
+     * post error/empty——有缓存就留着缓存内容。磁盘读是同步的（本地小 JSON，几毫秒），
+     * 失败回调（后台线程）和首页清屏判断（主线程，见下面的 hasHomeCache()）都会调。
      */
     private boolean hasHomeCache(String key) {
         if (homeCache.get(key) != null) return true;
@@ -201,10 +205,22 @@ public class SiteViewModel extends ViewModel {
     }
 
     /**
+     * 0.1.150：当前首页源在内存或磁盘缓存里有没有可立即显示的内容。
+     * VodFragment.homeContent() 用它决定要不要先清掉界面上旧源的内容：内存或磁盘
+     * 任一有就先不清，等缓存贴上来替换旧内容，不闪空白；两个都没有才清掉转圈。
+     * 磁盘读是同步的（本地小 JSON，几毫秒），0.1.141 起 homeContent() 本身也在主线
+     * 程同步读磁盘，这里再读一次是同一份文件、可接受。
+     */
+    public boolean hasHomeCache() {
+        Site home = VodConfig.get().getHome();
+        if (home == null) return false;
+        return hasHomeCache(homeCacheKey(home));
+    }
+
+    /**
      * 0.1.129：当前首页源在内存缓存里有没有可立即显示的内容。
-     * VodFragment.homeContent() 用它决定：新源没有内存缓存时，先清掉界面上旧源的内容
-     * （只留转圈），免得错源海报一直留着；有内存缓存时不清，缓存秒出直接替换。
-     * 只看内存——磁盘读是异步的，等它到了再贴，中间那一下旧内容不能留。
+     * 只看内存。0.1.150 起 VodFragment.homeContent() 的清屏判断改用 hasHomeCache()
+     * （内存或磁盘），这里保留给只关心内存的调用方，行为不变。
      */
     public boolean hasHomeMemoryCache() {
         Site home = VodConfig.get().getHome();

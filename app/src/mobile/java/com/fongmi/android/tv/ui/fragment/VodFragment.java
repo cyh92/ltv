@@ -496,18 +496,20 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         exitFocused();
         showProgress();
         setFabVisible();
-        // 0.1.129：新首页源没有内存缓存可立即显示时，先清掉界面上旧源的内容（只留转圈），
+        // 0.1.150：新首页源没有缓存可立即显示时，才先清掉界面上旧源的内容（只留转圈），
         // 免得错源海报一直留着（启动时豆瓣海报闪过、切源后旧源内容留 30 秒，都是这个原因）。
-        // 切回已打开过的源时有内存缓存，不清，缓存秒出直接替换旧内容。
+        // 0.1.129 只看内存缓存，磁盘读被当成异步的——0.1.141 起磁盘读已是同步的，
+        // 这里改成内存或磁盘任一有就不清：磁盘有内容时旧首页留着，等磁盘内容贴上来替换，
+        // 不闪空白；两个都没有才清掉转圈。
         // 0.1.126 的“切 tab 不藏旧首页”只在有缓存可立即替换时才成立，没缓存时旧内容是错源的，不能留。
-        if (!mViewModel.hasHomeMemoryCache()) {
+        if (!mViewModel.hasHomeCache()) {
             mAdapter.clear();
             mSectionAdapter.clear();
             mResult = null;
         }
-        // 0.1.126：有内存缓存时这里不先 clear() 两个 adapter。旧首页留着，等新数据到了
+        // 0.1.126：有缓存（内存或磁盘）时这里不先 clear() 两个 adapter。旧首页留着，等新数据到了
         // setAdapter 再整体替换（addAll 现在先清后加）。以前配置加载完、首页数据还没回来
-        // 就先清空，又是一段空白。没内存缓存时上面已经清过了（旧内容是错源的，不能留）。
+        // 就先清空，又是一段空白。没缓存时上面已经清过了（旧内容是错源的，不能留）。
         mAutoFirst = true;
         mViewModel.homeContent();
         // 0.1.147：等首页时把界面层看门狗挂上（15 秒没内容就给提示，见 armHomeWatchdog）。
