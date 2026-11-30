@@ -35,6 +35,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -60,6 +61,22 @@ public class SiteViewModel extends ViewModel {
     // 才把结果推给界面；过期的只进缓存（切回该站时秒出），不覆盖当前界面。
     private final AtomicInteger homeEpoch = new AtomicInteger();
     private final List<ListenableFuture<?>> homeFutures = new ArrayList<>();
+
+    // 0.1.153：本地文件夹首页源兜底。首页源 8 秒没回来（卡住）或加载失败且无缓存时，
+    // 自动换文件夹里下一个源，最多试 3 个源；换了就告诉用户；都打不开就明说，
+    // 不再悄悄空白。只对本地文件夹/单文件接口生效（在线接口的首页源由配置定，不自动换）。
+    private static final long FALLBACK_TIMEOUT_MS = 8000;
+    private static final int FALLBACK_MAX_TRIES = 3;
+    // 兜底状态会被主线程（homeContent、计时）和后台线程（加载成功/失败回调）同时读写，
+    // 用并发集合 + AtomicInteger + volatile 保可见性，不另加锁（只做简单的标志/计数）。
+    private final Set<String> fallbackTried = ConcurrentHashMap.newKeySet();
+    private final AtomicInteger fallbackTries = new AtomicInteger();
+    private volatile boolean fallbackActive = false;
+    private volatile String fallbackExpectKey;
+    private int fallbackEpoch = -1;
+    private String fallbackHomeKey;
+    private volatile boolean fallbackLoadDone;
+    private final Runnable fallbackRunnable = this::onFallbackTimeout;
 
     public SiteViewModel() {
         result = new MutableLiveData<>();
@@ -107,6 +124,25 @@ public class SiteViewModel extends ViewModel {
             for (ListenableFuture<?> old : homeFutures) old.cancel(true);
             homeFutures.clear();
         }
+        // 0.1.153：兜底链管理。兜底换源后重进来的那次，当前首页源就是刚换到的那个，
+        // 是链的延续，不重置；否则是用户手动切源/切接口/重新加载，全新的一条链，重置。
+        boolean isLocal = isLocalInterface();
+        if (fallbackActive) {
+            if (fallbackExpectKey == null || home == null || !fallbackExpectKey.equals(home.getKey())) {
+                fallbackActive = false;
+                fallbackTried.clear();
+                fallbackTries.set(0);
+            }
+            fallbackExpectKey = null;
+        }
+        if (!fallbackActive) {
+            fallbackTried.clear();
+            fallbackTries.set(0);
+        }
+        // 0.1.153：撤掉上一轮的兜底计时（新一轮加载开始，旧计时作废），本轮还没回来。
+        App.removeCallbacks(fallbackRunnable);
+        fallbackLoadDone = false;
+        boolean diskHit = false;
         // 0.1.141：内存没命中时直接读磁盘缓存（上次的首页），同步读、当场贴。0.1.127 是
         // 放后台线程读、读到再用世代号校验，但切接口/冷启动时 homeContent 会连调好几次，
         // 世代号一变、线程池一忙，磁盘那份就被丢掉或超时，首页只剩转圈（文件夹切过去
@@ -118,10 +154,20 @@ public class SiteViewModel extends ViewModel {
                 // 0.1.150：诊断用——切文件夹后磁盘到底命中没命中，下次看 logcat 的 HomeCache 行就知道。
                 Log.i("HomeCache", "disk " + (disk != null ? "hit" : "miss") + " key=" + key);
                 if (disk != null && isCurrentHome(home)) {
-                    if (homeCache.putIfAbsent(key, disk) == null) result.postValue(disk);
+                    if (homeCache.putIfAbsent(key, disk) == null) {
+                        result.postValue(disk);
+                        diskHit = true;
+                    }
                 }
             } catch (Exception ignored) {
             }
+        }
+        // 0.1.153：本地文件夹且没有任何缓存可显示时，才挂 8 秒兜底计时。
+        // 有缓存时界面已有内容，不会空白，不用兜底。
+        if (isLocal && cached == null && !diskHit) {
+            fallbackEpoch = epoch;
+            fallbackHomeKey = home == null ? null : home.getKey();
+            App.post(fallbackRunnable, FALLBACK_TIMEOUT_MS);
         }
         FluentFuture<Result> future = FluentFuture.from(Task.submit(() -> {
             Result fresh = SiteApi.homeContent(home);
@@ -143,6 +189,10 @@ public class SiteViewModel extends ViewModel {
         future.addCallback(Task.callback(fresh -> {
             removeHomeFuture(future);
             if (epoch == homeEpoch.get() && isCurrentHome(home)) {
+                // 0.1.153：这轮加载有结果了，撤掉兜底计时、结束兜底链。
+                App.removeCallbacks(fallbackRunnable);
+                fallbackLoadDone = true;
+                fallbackActive = false;
                 // 0.1.133：分类回来了、视频列表却是空的——这就是 4K咕噜在 0.1.131/0.1.132
                 // 上的症状（chips 都在、内容空、无报错、无文件）。这不是抛错，是爬虫正常
                 // 返回了空列表，所以 handleError 永远走不到。空列表不当成错来报（不 toast、
@@ -155,6 +205,9 @@ public class SiteViewModel extends ViewModel {
             removeHomeFuture(future);
             if (error instanceof CancellationException) return;
             if (epoch == homeEpoch.get() && isCurrentHome(home)) {
+                // 0.1.153：这轮加载出错了，撤掉兜底计时。
+                App.removeCallbacks(fallbackRunnable);
+                fallbackLoadDone = true;
                 // 0.1.129：拉取失败/超时不清空首页——当前首页源有缓存（内存或磁盘）时
                 // 留着缓存内容，只 toast 一句；只有内存和磁盘都没有当前源缓存时，
                 // 才按原来那样 post error/empty。判断以当前首页源的 key 为准，不拿错源的缓存顶。
@@ -170,7 +223,11 @@ public class SiteViewModel extends ViewModel {
                     final String toast = ResUtil.getString(R.string.error_home_keep_cache) + "：" + detail;
                     App.post(() -> Notify.show(toast));
                     error.printStackTrace();
+                    fallbackActive = false;
                 } else {
+                    // 0.1.153：本地文件夹且无缓存，加载失败就试下一个源，而不是直接报错空白。
+                    if (isLocal && tryFallback(home, false)) return;
+                    fallbackActive = false;
                     handleError(TaskType.RESULT, result, error);
                 }
             } else error.printStackTrace();
@@ -191,6 +248,74 @@ public class SiteViewModel extends ViewModel {
     private static boolean isCurrentHome(Site home) {
         Site current = VodConfig.get().getHome();
         return current != null && home != null && current.getKey().equals(home.getKey());
+    }
+
+    // 0.1.153：当前接口是不是本地文件夹/单文件（兜底只对这种接口生效）。
+    private boolean isLocalInterface() {
+        ConfigManager.Sub active = ConfigManager.getActiveSub();
+        return active != null && (active.isFolder() || active.isFile());
+    }
+
+    // 0.1.153：8 秒兜底计时到了，当前这轮还没回来，换下一个源。
+    private void onFallbackTimeout() {
+        if (fallbackLoadDone) return;
+        if (fallbackEpoch != homeEpoch.get()) return;
+        Site home = VodConfig.get().getHome();
+        if (home == null || fallbackHomeKey == null || !fallbackHomeKey.equals(home.getKey())) return;
+        if (!isLocalInterface()) return;
+        // 取消当前这轮挂住的请求（它回来也会因世代号被丢弃），再换源。
+        synchronized (homeFutures) {
+            for (ListenableFuture<?> old : homeFutures) old.cancel(true);
+            homeFutures.clear();
+        }
+        if (tryFallback(home, true)) return;
+        // 没得换了：明说，不再悄悄空白。
+        fallbackActive = false;
+        App.post(() -> Notify.show("这几个源都打不开"));
+    }
+
+    // 0.1.153：试文件夹里下一个源。返回 true 表示已换源（新一轮加载会接着跑），
+    // 返回 false 表示没得换了（调用方按原来那样报错/提示）。
+    private boolean tryFallback(Site failedHome, boolean isTimeout) {
+        if (fallbackTries.get() >= FALLBACK_MAX_TRIES - 1) return false;
+        if (!isLocalInterface()) return false;
+        List<Site> sites = VodConfig.get().getSites();
+        if (sites == null || sites.isEmpty()) return false;
+        if (failedHome != null) fallbackTried.add(failedHome.getKey());
+        Site next = nextFallbackSite(sites, failedHome);
+        if (next == null) return false;
+        fallbackTries.incrementAndGet();
+        fallbackActive = true;
+        fallbackExpectKey = next.getKey();
+        String oldName = failedHome == null ? "" : failedHome.getName();
+        String newName = next.getName();
+        // 换源：走公开入口，记下来（下次开机直接用能用的这个），并发事件让界面刷新+重拉。
+        VodConfig.get().setHome(next);
+        String msg = oldName + (isTimeout ? "没反应" : "打不开") + "，已换成" + newName;
+        App.post(() -> Notify.show(msg));
+        return true;
+    }
+
+    // 0.1.153：找下一个没试过的源。从当前首页源的下一个位置开始找，绕一圈，
+    // 跳过已试过的和没真实地址的。找不到返回 null。
+    private Site nextFallbackSite(List<Site> sites, Site failedHome) {
+        int start = 0;
+        if (failedHome != null) {
+            for (int i = 0; i < sites.size(); i++) {
+                if (failedHome.getKey().equals(sites.get(i).getKey())) {
+                    start = i + 1;
+                    break;
+                }
+            }
+        }
+        for (int n = 0; n < sites.size(); n++) {
+            Site site = sites.get((start + n) % sites.size());
+            if (site == null) continue;
+            if (fallbackTried.contains(site.getKey())) continue;
+            if (site.getApi() == null || site.getApi().isEmpty()) continue;
+            return site;
+        }
+        return null;
     }
 
     /**
