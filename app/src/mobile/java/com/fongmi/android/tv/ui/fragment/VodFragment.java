@@ -308,13 +308,35 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     }
 
     private void refreshIfaceTabs() {
+        refreshIfaceTabs(ConfigManager.getActiveId());
+    }
+
+    /** 0.1.149：带指定高亮 id 的版本。点 tab/面板选接口时先用点的 id 刷一次（立刻给反馈，见 onIfaceClick），加载开始/失败的回调再用真实 activeId 刷回来纠正。 */
+    private void refreshIfaceTabs(String activeId) {
         if (mIfaceAdapter == null) return;
 
         // 0.1.124：一行只放前 3 个接口＋全部（第 4 个固定不滚动）。
         List<ConfigManager.Sub> displayed = enabledVodSubs();
+        // 0.1.149：当前接口不在前 3 时，把它换进第 3 格显示（前 2 格保持保存顺序）。
+        // 以前只取前 3，切到第 4 个及以后的接口时没有一个 tab 的 id 能对上，整行
+        // 全不亮（0.1.148 录屏 00:38–00:48）。只换显示，不动保存顺序；拖拽保存
+        // 走原来的路（显示顺序即拖拽顺序）。activeId 为空（全部接口）时不换。
+        if (displayed.size() > 3 && !TextUtils.isEmpty(activeId)) {
+            boolean shown = false;
+            for (int i = 0; i < 3; i++) if (displayed.get(i).id.equals(activeId)) { shown = true; break; }
+            if (!shown) {
+                for (ConfigManager.Sub sub : displayed) {
+                    if (sub.id.equals(activeId)) {
+                        displayed = new ArrayList<>(displayed.subList(0, 3));
+                        displayed.set(2, sub);
+                        break;
+                    }
+                }
+            }
+        }
         if (displayed.size() > 3) displayed = displayed.subList(0, 3);
         if (mIfaceLayoutManager != null) mIfaceLayoutManager.setSpanCount(displayed.size() + 1);
-        mIfaceAdapter.refresh(displayed, ConfigManager.getActiveId());
+        mIfaceAdapter.refresh(displayed, activeId);
     }
 
     /** 启用的点播订阅（按订阅表里的保存顺序——用户拖拽后的顺序）：tab 行与接口面板共用。 */
@@ -332,11 +354,15 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
 
     @Override
     public void onIfaceClick(ConfigManager.Sub sub) {
+        // 0.1.149：点下去先把高亮刷成点的接口（只改 tab 选中态，不改 activeId），
+        // 再走切换加载。以前高亮只在加载开始的回调里刷，点在线接口要等配置加载
+        // 开始才变色，手感上就是“点了没反应”。加载开始/失败的回调仍会按真实
+        // activeId 再刷一次纠正（失败回退时刷回旧接口）。
+        refreshIfaceTabs(sub.id);
         // 0.1.146：点的就是当前接口时也重载一次首页（给反馈 + 可重试卡住的加载）。
         // 0.1.145 只刷高亮不重载，首页卡住（比如冷启动转圈 65 秒）时点 tab 纹丝不动，
         // 看起来就是“点了没反应”。现在点下去就转圈重拉，和 OK 一样跟手。
         if (sub.id.equals(ConfigManager.getActiveId())) {
-            refreshIfaceTabs();
             homeContent();
             return;
         }
@@ -351,6 +377,8 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     @Override
     public void onIfaceSelected(ConfigManager.Sub sub) {
         if (sub.id.equals(ConfigManager.getActiveId())) return;
+        // 0.1.149：同 onIfaceClick，面板里点下去先亮高亮，再走切换。
+        refreshIfaceTabs(sub.id);
         ConfigManager.activateVod(sub, getCallback());
     }
 
