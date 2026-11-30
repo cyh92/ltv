@@ -117,6 +117,30 @@ public class SiteViewModel extends ViewModel {
         return this;
     }
 
+    /**
+     * 0.1.157：点 tab 切接口时，先把目标接口上次首页源的磁盘缓存贴上来，
+     * 点下去立刻是新接口的内容，不用等配置加载完再拉。只贴磁盘里有的，
+     * 没有就不动（走正常加载）。缓存是上次成功加载的，不会错源；
+     * 随后配置加载完还会再拉一次新的，回来再替换。
+     * 用记录的首页源 key 拼缓存 key（和切换时 selectHomeSite 选的同一个源，
+     * 都是先取记录的首页源），对不上就贴不到、也不乱贴。
+     */
+    public void showCachedHomeFor(ConfigManager.Sub sub) {
+        if (sub == null) return;
+        String homeKey = ConfigManager.getLastHomeSiteKey(sub.id);
+        if (homeKey == null) homeKey = ConfigManager.getLastHomeSiteKeyByLink(sub.link);
+        if (homeKey == null) return;
+        String cacheKey = sub.id + "|" + homeKey;
+        try {
+            Result disk = HomeResultCache.get(cacheKey);
+            if (disk != null) {
+                homeCache.putIfAbsent(cacheKey, disk);
+                result.postValue(disk);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     public void homeContent() {
         homeContent(false);
     }
@@ -261,7 +285,15 @@ public class SiteViewModel extends ViewModel {
                 // 返回了空列表，所以 handleError 永远走不到。空列表不当成错来报（不 toast、
                 // 不进错误分支），但要留一份诊断文件（load-empty-*.txt，和 load-error 同
                 // 目录），不然下次还是定不准是哪一步空了。
-                if (fresh != null && !fresh.getTypes().isEmpty() && fresh.getList().isEmpty()) logEmptyHome(home, fresh);
+                if (fresh != null && !fresh.getTypes().isEmpty() && fresh.getList().isEmpty()) {
+                    logEmptyHome(home, fresh);
+                    // 0.1.157：有分类没视频也当成失败走兜底（本地文件夹且无缓存时换下一个源）。
+                    // 4K咕噜/免扫就是这样：分类回来了、视频一个没有，之前只记文件不换源，
+                    // 用户只能手动一个个换。有缓存时留着缓存内容（不换），只记文件。
+                    if (isLocal && !hasHomeCache(key) && tryFallback(home, "没内容")) {
+                        return;
+                    }
+                }
                 result.postValue(fresh);
             }
         }, error -> {

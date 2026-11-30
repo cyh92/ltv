@@ -367,6 +367,9 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
             homeContent(true);
             return;
         }
+        // 0.1.157：先把目标接口上次首页源的缓存贴上来，点下去立刻是新接口的内容，
+        // 不用等配置加载完；随后正常切换加载，新的到了再替换。
+        mViewModel.showCachedHomeFor(sub);
         ConfigManager.activateVod(sub, getCallback());
     }
 
@@ -380,6 +383,8 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         if (sub.id.equals(ConfigManager.getActiveId())) return;
         // 0.1.149：同 onIfaceClick，面板里点下去先亮高亮，再走切换。
         refreshIfaceTabs(sub.id);
+        // 0.1.157：同上，先贴目标接口的缓存，点下去立刻是新接口的内容。
+        mViewModel.showCachedHomeFor(sub);
         ConfigManager.activateVod(sub, getCallback());
     }
 
