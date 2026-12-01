@@ -83,6 +83,12 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     // setAdapter / loadSection / 片源条都按它走，不再读随时会变的全局首页。
     private String mDisplayedHomeKey;
 
+    // 0.1.160：每个分区拉取是第几次切换时发起的（类型 id → 世代号）。分区 Result
+    // 不带世代号（它跑在另一个 ViewModel 实例上），只靠 mDisplayedHomeKey 核对会
+    // 漏：新首页还没到之前，mDisplayedHomeKey 还是旧接口的，旧分区回来照样上屏。
+    // 这里记下发起时的世代号，回来先核对，旧切换的分区直接丢掉。
+    private final HashMap<String, Integer> mSectionGen = new HashMap<>();
+
     // 0.1.147：界面层首页看门狗。只看“界面上有没有内容”，不看世代号、不看 future，
     // 所以 homeContent() 连调也顶不掉它。15 秒从第一次等开始算（mHomeWaiting 守着，
     // 等着的时候再调 homeContent() 不重置计时）；到时转圈还在、适配器里没内容，
@@ -288,6 +294,8 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         // 0.1.158：身份证是空的就跳过，不拿空地址调网络——这就是这次 NullPointerException 的调用点。
         // 以前这里读全局首页，首页刚被清掉时 key 是空的，空源传给 OkHttp 就崩。
         if (TextUtils.isEmpty(homeKey)) return;
+        // 0.1.160：记下这次分区拉取是第几次切换发起的，回来按它核对（见 onSectionResult）。
+        mSectionGen.put(type.getTypeId(), mViewModel.getSwitchGen());
         SiteViewModel vm = new ViewModelProvider(this).get("section_" + type.getTypeId(), SiteViewModel.class);
         if (mObservedSections.add(type.getTypeId())) {
             vm.getResult().observe(getViewLifecycleOwner(), result -> onSectionResult(type, result));
@@ -302,6 +310,12 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         // 当前显示的首页源就直接丢掉。没带 key 的（老缓存/没走分类拉取的）按旧逻辑走，
         // 不误伤；报错的结果也带 key，错了清分区时同样核对。
         if (result == null) return;
+        // 0.1.160：先核世代号。发起时记的世代号和当前对不上，就是旧切换的分区
+        // （点 tab 后还没等到新首页，旧分区先回来了），直接丢掉，不走到下面
+        // 的 key 核对——那道 key 核对拦不住它，因为 mDisplayedHomeKey 在新首页
+        // 到来之前还是旧接口的。
+        Integer gen = mSectionGen.get(type.getTypeId());
+        if (gen == null || gen.intValue() != mViewModel.getSwitchGen()) return;
         String tag = result.getHomeCacheKey();
         if (!TextUtils.isEmpty(tag) && !tag.equals(mDisplayedHomeKey)) return;
         if (result.getList().isEmpty()) mSectionAdapter.removeSection(type);
@@ -581,7 +595,9 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         // 这里改成内存或磁盘任一有就不清：磁盘有内容时旧首页留着，等磁盘内容贴上来替换，
         // 不闪空白；两个都没有才清掉转圈。
         // 0.1.126 的“切 tab 不藏旧首页”只在有缓存可立即替换时才成立，没缓存时旧内容是错源的，不能留。
-        if (!mViewModel.hasHomeCache()) {
+        // 0.1.160：清屏只对当前切换做（见 shouldClearForLoad）。旧切换迟到的加载
+        // 不能把当前界面的内容清掉；首页源是空的也不清，空加载只能回空结果。
+        if (!mViewModel.hasHomeCache() && shouldClearForLoad()) {
             mAdapter.clear();
             mSectionAdapter.clear();
             mResult = null;
@@ -593,6 +609,23 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         mViewModel.homeContent(force);
         // 0.1.147：等首页时把界面层看门狗挂上（15 秒没内容就给提示，见 armHomeWatchdog）。
         armHomeWatchdog();
+    }
+
+    // 0.1.160：这次加载是不是当前切换的，清屏只对当前切换做。
+    // 首页源是空的（文件夹没扫到源）不清理：空加载只能回空结果，清了只剩空白，
+    // 原因由 toast 说（“这个文件夹里没扫到源”）。
+    // 当前接口记下的首页源，和正加载的首页源对不上，就是旧切换迟到的加载
+    // （HOME 事件晚到、兜底计时晚到），不碰界面，当前内容留着。
+    // 没记过（第一次加载）就放行；记下的源被删了、加载换了新源时，不清也只是
+    // 旧内容多留一会儿，等新内容到了再换，不会空白。
+    private boolean shouldClearForLoad() {
+        Site home = getHome();
+        if (home == null || home.isEmpty()) return false;
+        ConfigManager.Sub active = ConfigManager.getActiveSub();
+        if (active == null) return true;
+        String recorded = ConfigManager.getLastHomeSiteKey(active.id);
+        if (recorded == null) recorded = ConfigManager.getLastHomeSiteKeyByLink(active.link);
+        return recorded == null || recorded.equals(home.getKey());
     }
 
     /**

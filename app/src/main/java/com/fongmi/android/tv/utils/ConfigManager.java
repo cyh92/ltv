@@ -25,9 +25,14 @@ import com.google.gson.JsonObject;
 import com.google.gson.reflect.TypeToken;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
@@ -433,6 +438,10 @@ public class ConfigManager {
             ScriptManager.get().rescan();
             sites = localSites(sub);
         }
+        // 0.1.160：重扫后还是空，写一份诊断文件（和 load-error-*.txt 同目录）。
+        // 到底是扫文件本身回空，还是扫到了、但按文件夹 link 过滤时全被筛掉，
+        // 录屏里分不出来；下次再扫空，把这个文件发来就能定准是哪一步空了。
+        if (sites.isEmpty()) logEmptyScan(sub);
         // 0.1.127：首页用这个接口上次选的源（有记录、且那个源还在列表里才恢复），
         // 没有记录才用第一个。以前这里永远取第一个，切过去就重置。
         Site home = lastHomeSite(sub, sites);
@@ -446,6 +455,32 @@ public class ConfigManager {
         VodConfig.get().warmupHomeSpider();
         ConfigEvent.vod();
         callback.success();
+    }
+
+    // 0.1.160：文件夹扫空时的诊断文件。记下接口名/link、扫到的源数、
+    // 登记的文件夹清单、记下的首页源——下次再扫空，凭这个文件定准是
+    // 扫文件回空、还是过滤筛空、还是记录丢了。
+    private static void logEmptyScan(Sub sub) {
+        try {
+            File dir = App.get().getExternalFilesDir(null);
+            if (dir == null) return;
+            String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault()).format(new Date());
+            File file = new File(dir, "scan-empty-" + stamp + ".txt");
+            StringBuilder sb = new StringBuilder();
+            sb.append("time: ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date())).append('\n');
+            sb.append("sub: ").append(sub == null ? "" : sub.name).append(" | link=").append(sub == null ? "" : sub.link).append(" | id=").append(sub == null ? "" : sub.id).append('\n');
+            List<Site> raw = ScriptManager.get().scan();
+            sb.append("scanSites: ").append(raw == null ? -1 : raw.size()).append('\n');
+            sb.append("folders:\n");
+            for (String folder : ScriptManager.get().getFolders()) sb.append(folder).append('\n');
+            String recorded = sub == null ? null : getLastHomeSiteKey(sub.id);
+            if (recorded == null && sub != null) recorded = getLastHomeSiteKeyByLink(sub.link);
+            sb.append("recordedHomeKey: ").append(recorded == null ? "" : recorded).append('\n');
+            try (FileOutputStream out = new FileOutputStream(file)) {
+                out.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     /** 0.1.141：这个本地接口上次选的首页源（还在列表里才算）。按顺序试：① UUID 记的 key；② link 记的 key；③ link 记的名字（文件改名、key 变了时按名字找回）；④ 共享配置里存着的首页 key（切本地源时也会写进配置）。都对不上才回第一个。 */
