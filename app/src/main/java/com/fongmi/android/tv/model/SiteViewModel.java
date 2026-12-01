@@ -63,6 +63,23 @@ public class SiteViewModel extends ViewModel {
     private final AtomicInteger homeEpoch = new AtomicInteger();
     private final List<ListenableFuture<?>> homeFutures = new ArrayList<>();
 
+    // 0.1.159：切换的世代号。只在用户切接口/改配置/选源/冷启动时 +1（beginSwitch），
+    // 同一次切换里首页源换了（配置提交重置）不 +1。每次贴首页内容都写上当时的
+    // 世代号，界面只显示当前世代号的内容——迟到的旧内容（上次切换的缓存/拉取）
+    // 直接丢掉，tab/片源条/分类/海报永远是同一次切换的。homeEpoch 是每次首页
+    // 请求的世代号（去重用），这个是每次用户切换的世代号（显示用），别混。
+    private final AtomicInteger switchGen = new AtomicInteger();
+
+    /** 0.1.159：新一次切换开始，世代号 +1，返回新的世代号。点 tab/面板选接口、改配置、选源、冷启动时调。 */
+    public int beginSwitch() {
+        return switchGen.incrementAndGet();
+    }
+
+    /** 0.1.159：当前切换的世代号（界面显示点用它核对）。 */
+    public int getSwitchGen() {
+        return switchGen.get();
+    }
+
     // 0.1.153：本地文件夹首页源兜底。首页源 8 秒没回来（卡住）或加载失败且无缓存时，
     // 自动换文件夹里下一个源，最多试 3 个源；换了就告诉用户；都打不开就明说，
     // 不再悄悄空白。只对本地文件夹/单文件接口生效（在线接口的首页源由配置定，不自动换）。
@@ -131,6 +148,10 @@ public class SiteViewModel extends ViewModel {
         if (homeKey == null) homeKey = ConfigManager.getLastHomeSiteKeyByLink(sub.link);
         if (homeKey == null) return;
         String cacheKey = sub.id + "|" + homeKey;
+        // 0.1.159：贴上去之前写上这次切换的世代号（点 tab 时 beginSwitch 刚 +1）。
+        // postValue 是异步投递，点得快时这份缓存可能在下次切换后才送到，界面按
+        // 世代号核对，旧的直接丢掉，不盖掉新接口。
+        int gen = switchGen.get();
         try {
             Result disk = HomeResultCache.get(cacheKey);
             if (disk != null) {
@@ -138,6 +159,7 @@ public class SiteViewModel extends ViewModel {
                 // 界面按它显示/拉分区。以前不带身份证，贴上去时首页刚被清掉，
                 // 分区拿空 key 去拉，报 NullPointerException。
                 disk.setHomeCacheKey(cacheKey);
+                disk.setHomeGen(gen);
                 homeCache.putIfAbsent(cacheKey, disk);
                 result.postValue(disk);
             }
@@ -156,11 +178,15 @@ public class SiteViewModel extends ViewModel {
     public void homeContent(boolean force) {
         Site home = VodConfig.get().getHome();
         String key = homeCacheKey(home);
+        // 0.1.159：这轮加载的世代号（这轮所有贴上去的内容都写它）。postValue 异步投递，
+        // 这份内容可能在下次切换后才送到，界面按世代号核对，旧的直接丢掉。
+        int gen = switchGen.get();
         Result cached = homeCache.get(key);
         // 先显示缓存（切回已打开过的接口秒出内容），同时一定再拉一次新的，回来后更新缓存并刷新界面。
         // 0.1.158：贴之前写上身份证（就是这份缓存的 key），界面按它显示/拉分区。
         if (cached != null) {
             cached.setHomeCacheKey(key);
+            cached.setHomeGen(gen);
             result.postValue(cached);
         }
         // 0.1.154：去重。同一 key 的加载已在跑、又不是强制重载，直接返回——
@@ -217,6 +243,7 @@ public class SiteViewModel extends ViewModel {
                 if (disk != null && isCurrentHome(home)) {
                     // 0.1.158：贴之前写上身份证（就是读磁盘用的 key），界面按它显示/拉分区。
                     disk.setHomeCacheKey(key);
+                    disk.setHomeGen(gen);
                     if (homeCache.putIfAbsent(key, disk) == null) {
                         result.postValue(disk);
                         diskHit = true;
@@ -281,7 +308,9 @@ public class SiteViewModel extends ViewModel {
                     } else {
                         fallbackActive = false;
                         String msg = noHome ? "这个文件夹里没扫到源" : "无内容";
-                        result.postValue(Result.error(msg));
+                        Result err = Result.error(msg);
+                        err.setHomeGen(gen);
+                        result.postValue(err);
                         App.post(() -> Notify.show(msg));
                     }
                     return;
@@ -306,7 +335,11 @@ public class SiteViewModel extends ViewModel {
                 }
                 // 0.1.158：贴上去之前写上这份内容的身份证（就是这次加载的 key），
                 // 界面按它显示/拉分区，不再读全局首页。
-                if (fresh != null) fresh.setHomeCacheKey(key);
+                // 0.1.159：同时写上这次加载的世代号，界面只认当前世代号的内容。
+                if (fresh != null) {
+                    fresh.setHomeCacheKey(key);
+                    fresh.setHomeGen(gen);
+                }
                 result.postValue(fresh);
             }
         }, error -> {
@@ -341,7 +374,7 @@ public class SiteViewModel extends ViewModel {
                     // 0.1.153：本地文件夹且无缓存，加载失败就试下一个源，而不是直接报错空白。
                     if (isLocal && tryFallback(home, "打不开")) return;
                     fallbackActive = false;
-                    handleError(TaskType.RESULT, result, error);
+                    handleError(TaskType.RESULT, result, error, gen, null);
                 }
             } else error.printStackTrace();
         }), MoreExecutors.directExecutor());
@@ -477,7 +510,14 @@ public class SiteViewModel extends ViewModel {
     }
 
     public void categoryContent(String key, String tid, String page, boolean filter, HashMap<String, String> extend) {
-        execute(TaskType.RESULT, result, () -> SiteApi.categoryContent(key, tid, page, filter, extend));
+        // 0.1.159：拉回来的分区结果写上这次拉的首页源 key，界面按它核对——
+        // 迟到的旧源分区（另一接口/旧首页源的）直接丢掉，不盖掉当前分区。
+        // 报错也带这个 key（见 execute 的 homeKeyTag），报错清分区时同样核对。
+        execute(TaskType.RESULT, result, () -> {
+            Result r = SiteApi.categoryContent(key, tid, page, filter, extend);
+            if (r != null) r.setHomeCacheKey(key);
+            return r;
+        }, key);
     }
 
     public void action(String key, String act) {
@@ -497,13 +537,21 @@ public class SiteViewModel extends ViewModel {
     }
 
     private void execute(TaskType type, MutableLiveData<Result> liveData, Callable<Result> callable) {
+        execute(type, liveData, callable, null);
+    }
+
+    // 0.1.159：带首页源身份证的版本。分类拉取（categoryContent）传这次拉的首页源 key，
+    // 报错的结果也带上它，界面按它核对——迟到的旧源分区（报错会清掉分区）不会盖掉当前分区。
+    private void execute(TaskType type, MutableLiveData<Result> liveData, Callable<Result> callable, String homeKeyTag) {
         // 0.1.110 B(a)：切到分类/详情/动作/搜索时，正在飞的首页请求就算回来也不再推界面
         // （避免把首页内容盖到分类/详情上）；它仍会进缓存。
         homeEpoch.incrementAndGet();
-        tasks.execute(type, Constant.TIMEOUT_VOD, callable, liveData::postValue, error -> handleError(type, liveData, error));
+        // 0.1.159：这次任务提交时的切换世代号，报错的结果写上它，界面只认当前世代号的。
+        int gen = switchGen.get();
+        tasks.execute(type, Constant.TIMEOUT_VOD, callable, liveData::postValue, error -> handleError(type, liveData, error, gen, homeKeyTag));
     }
 
-    private void handleError(TaskType type, MutableLiveData<Result> liveData, Throwable error) {
+    private void handleError(TaskType type, MutableLiveData<Result> liveData, Throwable error, int gen, String homeKeyTag) {
         String message = Notify.getError(error);
         // 0.1.110 B(b)：超时原来在 Notify.getError 里没有映射，返回 null，
         // 界面只剩静默空白。超时改给明确提示，可重试。
@@ -528,7 +576,12 @@ public class SiteViewModel extends ViewModel {
         if (message != null && isSpiderLoadError(error) && logErrorFile("spider-error", error)) {
             message += "，" + ResUtil.getString(R.string.error_spider_saved_hint);
         }
-        liveData.postValue(message != null ? Result.error(message) : Result.empty());
+        // 0.1.159：报错的结果也写上世代号（+ 分类拉取的首页源身份证），界面按它们核对，
+        // 迟到的旧错不盖掉当前内容/分区。先写好再 post，postValue 是异步投递，写晚了会漏。
+        Result err = message != null ? Result.error(message) : Result.empty();
+        err.setHomeGen(gen);
+        if (homeKeyTag != null) err.setHomeCacheKey(homeKeyTag);
+        liveData.postValue(err);
         // message 在上面被多次赋值，不是 effectively final，lambda 不能直接捕获；用 final 副本。
         final String toast = message;
         if (type == TaskType.RESULT && toast != null) App.post(() -> Notify.show(toast));

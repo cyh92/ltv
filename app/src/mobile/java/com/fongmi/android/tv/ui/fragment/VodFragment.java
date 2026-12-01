@@ -142,6 +142,11 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         EventBus.getDefault().register(this);
         setRecyclerView();
         setViewModel();
+        // 0.1.159：冷启动先定这次的世代号（只在全新进程、ViewModel 还没定过世代号时 +1；
+        // 界面重建时 ViewModel 还在、世代号已定，不重复 +1，免得把留着的首页内容判成旧的）。
+        // 之后所有贴上来的首页内容都带这个世代号，只认它的才上屏；冷启动恢复的磁盘缓存
+        // 也要对上这个世代号，不对号的不显示、不留错位的状态。
+        if (mViewModel.getSwitchGen() == 0) mViewModel.beginSwitch();
         showProgress();
         setSourceBar();
         refreshIfaceTabs();
@@ -223,6 +228,19 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     }
 
     private void setAdapter(Result result) {
+        // 0.1.159：显示点的核对——只认这次切换（当前世代号）的内容，迟到的旧内容直接丢掉。
+        // postValue 是异步投递，连点三个接口时，上次切换的缓存/拉取可能在这次切换后才送到；
+        // 以前没有这道门，旧内容直接盖掉新接口，tab/片源条/分类/海报就各说各的、还卡住不恢复。
+        // 世代号只在用户切接口/改配置/选源/冷启动时 +1，同一次切换里首页源换了（配置提交重置）
+        // 不 +1，所以同一代的新内容照常上屏。身份证里的接口也必须还是当前接口（切换失败
+        // 回退时，失败那次的旧内容不能再上屏）。
+        if (result == null) return;
+        if (result.getHomeGen() != mViewModel.getSwitchGen()) return;
+        String tag = result.getHomeCacheKey();
+        if (!TextUtils.isEmpty(tag)) {
+            int sep = tag.indexOf('|');
+            if (sep > 0 && !tag.substring(0, sep).equals(ConfigManager.getActiveId())) return;
+        }
         // 0.1.147：不管成功失败空结果，首页回来了就不用再等，看门狗撤掉。
         disarmHomeWatchdog();
         // 0.1.126：加载失败（有报错信息、没分类也没内容）时不动旧内容，只关转圈——
@@ -278,6 +296,14 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     }
 
     private void onSectionResult(Class type, Result result) {
+        // 0.1.159：只接受当前显示的首页源拉回来的分区。连点切接口时，旧源的分区可能在
+        // 新分区之后才回来（类型 id 还可能撞上），以前按类型 id 就直接盖，当前分区的
+        // 海报就被旧源的盖掉、还卡住不恢复。现在按拉取时写的首页源 key 核对，对不上
+        // 当前显示的首页源就直接丢掉。没带 key 的（老缓存/没走分类拉取的）按旧逻辑走，
+        // 不误伤；报错的结果也带 key，错了清分区时同样核对。
+        if (result == null) return;
+        String tag = result.getHomeCacheKey();
+        if (!TextUtils.isEmpty(tag) && !tag.equals(mDisplayedHomeKey)) return;
         if (result.getList().isEmpty()) mSectionAdapter.removeSection(type);
         else mSectionAdapter.setSectionItems(type, result.getList());
     }
@@ -392,6 +418,9 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         // 0.1.146：点的就是当前接口时也重载一次首页（给反馈 + 可重试卡住的加载）。
         // 0.1.145 只刷高亮不重载，首页卡住（比如冷启动转圈 65 秒）时点 tab 纹丝不动，
         // 看起来就是“点了没反应”。现在点下去就转圈重拉，和 OK 一样跟手。
+        // 0.1.159：新一次切换开始，世代号 +1（放最前面，之后所有贴上来的内容都带
+        // 这次的世代号，上次切换迟到的内容到显示点直接丢掉）。
+        mViewModel.beginSwitch();
         if (sub.id.equals(ConfigManager.getActiveId())) {
             // 0.1.154：亲手点 tab 是强制重载，正在跑的加载取消重来（ViewModel 的 force=true）。
             homeContent(true);
@@ -413,6 +442,8 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         if (sub.id.equals(ConfigManager.getActiveId())) return;
         // 0.1.149：同 onIfaceClick，面板里点下去先亮高亮，再走切换。
         refreshIfaceTabs(sub.id);
+        // 0.1.159：新一次切换开始，世代号 +1（见 onIfaceClick）。
+        mViewModel.beginSwitch();
         // 0.1.157：同上，先贴目标接口的缓存，点下去立刻是新接口的内容。
         mViewModel.showCachedHomeFor(sub);
         ConfigManager.activateVod(sub, getCallback());
@@ -421,6 +452,8 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     @Override
     public void onAllSelected() {
         if (TextUtils.isEmpty(ConfigManager.getActiveId())) return;
+        // 0.1.159：切回“全部”（重载默认配置）也是新一次切换，世代号 +1。
+        mViewModel.beginSwitch();
         ConfigManager.setActiveId("");
         ConfigManager.reloadVod(getCallback());
     }
@@ -620,6 +653,8 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
 
     @Override
     public void setConfig(Config config) {
+        // 0.1.159：换配置也是新一次切换，世代号 +1，旧配置的内容迟到也不上屏。
+        mViewModel.beginSwitch();
         VodConfig.load(config, new Callback() {
             @Override
             public void start() {
@@ -646,6 +681,9 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
 
     @Override
     public void setSite(Site item) {
+        // 0.1.159：亲手换首页源也是新一次切换（同一接口里换源），世代号 +1，
+        // 旧源在飞的内容迟到也不上屏。
+        mViewModel.beginSwitch();
         VodConfig.get().setHome(item);
     }
 

@@ -71,6 +71,10 @@ public class Result implements Parcelable {
     // 不再到处读随时会变的全局首页。ViewModel 每次贴首页内容之前写上。
     private transient String homeCacheKey;
 
+    // 0.1.159：这份首页内容属于第几次切换（世代号）。ViewModel 每次贴首页内容之前写上
+    // （切接口/改配置/选源/冷启动时 +1）；界面只显示当前世代号的内容，迟到的旧内容直接丢掉。
+    private transient int homeGen;
+
     @SerializedName("msg")
     @JsonAdapter(MsgAdapter.class)
     private String msg;
@@ -355,6 +359,14 @@ public class Result implements Parcelable {
 
     public void setHomeCacheKey(String homeCacheKey) {
         this.homeCacheKey = homeCacheKey;
+    }
+
+    public int getHomeGen() {
+        return homeGen;
+    }
+
+    public void setHomeGen(int homeGen) {
+        this.homeGen = homeGen;
     }
 
     public Long getPosition() {
