@@ -1,0 +1,52 @@
+name: 妞妞影视 iOS
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: nn-ios
+  cancel-in-progress: true
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: 取安卓正式版（v2 分支）的界面与版本号
+        run: |
+          git clone -q --depth 1 -b v2 https://github.com/zknjjjx/NiuniuTV up
+          mkdir -p ios/Niuniu/web
+          cp up/app/src/main/assets/web/* ios/Niuniu/web/
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/zknjjjx/tvbox/main/cmstv.json -o /tmp/s.json && python3 -c "import json;json.load(open('/tmp/s.json'))" && cp /tmp/s.json ios/Niuniu/web/sources.json || true
+          V=$(grep -oE "versionName '[^']+'" up/app/build.gradle | cut -d"'" -f2)
+          C=$(grep -oE "versionCode [0-9]+" up/app/build.gradle | awk '{print $2}')
+          echo "V=$V" >> $GITHUB_ENV; echo "C=$C" >> $GITHUB_ENV
+          ls -la ios/Niuniu/web
+      - run: brew install xcodegen
+      - name: 生成工程
+        working-directory: ios
+        run: |
+          sed -i '' "s/MARKETING_VERSION: .*/MARKETING_VERSION: \"$V\"/; s/CURRENT_PROJECT_VERSION: .*/CURRENT_PROJECT_VERSION: \"$C\"/" project.yml
+          xcodegen generate
+      - name: 编译（不签名）
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild -project Niuniu.xcodeproj -scheme Niuniu -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log | grep -E "error:|warning: .*Niuniu/|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/Build/Products/Release-iphoneos/Niuniu.app
+      - name: 打包 IPA
+        working-directory: ios
+        run: |
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/Niuniu.app out/Payload/
+          cd out && zip -qry "NiuniuiOS-$V.ipa" Payload && ls -la
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ipa
+          path: |
+            ios/out/*.ipa
+            ios/build.log
+          retention-days: 14
