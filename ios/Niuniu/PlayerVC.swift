@@ -443,7 +443,7 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
                     if let d = o["dur"] as? Int64, s.dur == 0 { s.dur = d }
                     if let b = o["br"] as? Int64 { s.br = b }
                 }
-                if self.panelOn && self.curTab == 1 { self.curTable.reloadData() }
+                if self.panelOn && self.curTab == 1 { self.table.reloadData() }
                 self.probeBusy = false
                 if self.probeQ.isEmpty { self.checkAllDone() } else { self.kickProbe() }
             }
