@@ -72,7 +72,7 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
     private let panel = UIView()
     private let seg = UISegmentedControl(items: ["选集", "片源"])
     private let table = UITableView(frame: .zero, style: .plain)
-    private var tab = 0
+    private var curTab = 0
     private var hideTimer: Timer?
 
     init(data: [String: Any]) {
@@ -425,7 +425,7 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
         n.bps = 0
         sources.append(n)
         if probing { probeQ.append(sources.count - 1); kickProbe() }
-        if panelOn && tab == 1 { table.reloadData() }
+        if panelOn && curTab == 1 { table.reloadData() }
     }
 
     private func kickProbe() {
@@ -443,7 +443,7 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
                     if let d = o["dur"] as? Int64, s.dur == 0 { s.dur = d }
                     if let b = o["br"] as? Int64 { s.br = b }
                 }
-                if self.panelOn && self.tab == 1 { self.table.reloadData() }
+                if self.panelOn && self.curTab == 1 { self.curTable.reloadData() }
                 self.probeBusy = false
                 if self.probeQ.isEmpty { self.checkAllDone() } else { self.kickProbe() }
             }
@@ -698,7 +698,7 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
     }
     @objc private func epTapped() { showPanel(0) }
     @objc private func srcTapped() { showPanel(1) }
-    @objc private func segChanged() { tab = seg.selectedSegmentIndex; table.reloadData(); scrollToCurrent() }
+    @objc private func segChanged() { curTab = seg.selectedSegmentIndex; table.reloadData(); scrollToCurrent() }
 
     @objc private func tapped() {
         if panelOn { hidePanel(); return }
@@ -741,7 +741,7 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
     private var panelOn: Bool { !panel.isHidden }
 
     private func showPanel(_ which: Int) {
-        tab = which
+        curTab = which
         seg.selectedSegmentIndex = which
         seg.setTitle("选集 \(eps(si).count)", forSegmentAt: 0)
         seg.setTitle("片源 \(sources.count)", forSegmentAt: 1)
@@ -754,7 +754,7 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
     private func hidePanel() { panel.isHidden = true }
 
     private func scrollToCurrent() {
-        let cur = tab == 0 ? ei : (autoSrc ? 0 : si + 1)
+        let cur = curTab == 0 ? ei : (autoSrc ? 0 : si + 1)
         let n = table.numberOfRows(inSection: 0)
         if cur >= 0 && cur < n { table.scrollToRow(at: IndexPath(row: cur, section: 0), at: .middle, animated: false) }
     }
@@ -774,7 +774,7 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
         return (d >= 3600 ? "\(d / 3600)小时\(d % 3600 / 60)分" : "\(d / 60)分钟") + (durOff(s) ? "（时长不符）" : "")
     }
 
-    func tableView(_ t: UITableView, numberOfRowsInSection s: Int) -> Int { tab == 0 ? eps(si).count : sources.count + 1 }
+    func tableView(_ t: UITableView, numberOfRowsInSection s: Int) -> Int { curTab == 0 ? eps(si).count : sources.count + 1 }
 
     func tableView(_ t: UITableView, cellForRowAt ip: IndexPath) -> UITableViewCell {
         let c = t.dequeueReusableCell(withIdentifier: "c") ?? UITableViewCell(style: .value1, reuseIdentifier: "c")
@@ -784,8 +784,8 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
         c.detailTextLabel?.font = .systemFont(ofSize: 12)
         let i = ip.row
         var left = "", right = ""
-        let cur = tab == 0 ? ei : (autoSrc ? 0 : si + 1)
-        if tab == 0 {
+        let cur = curTab == 0 ? ei : (autoSrc ? 0 : si + 1)
+        if curTab == 0 {
             left = eps(si)[safe: i]?.name ?? ""
             if i == cur { right = "正在播放" }
         } else if i == 0 {
@@ -809,7 +809,7 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
     func tableView(_ t: UITableView, didSelectRowAt ip: IndexPath) {
         let i = ip.row
         let pos = currentPos()
-        if tab == 0 {
+        if curTab == 0 {
             if i != ei { save(); ei = i; failed.removeAll(); load(0) }
         } else if i == 0 {
             autoSrc = true
