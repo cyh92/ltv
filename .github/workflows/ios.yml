@@ -1,8 +1,10 @@
 name: 妞妞影视 iOS
 on:
   push:
-    branches: [main]
+    branches: [ios]
   workflow_dispatch:
+permissions:
+  contents: write
 concurrency:
   group: nn-ios
   cancel-in-progress: true
@@ -41,7 +43,7 @@ jobs:
         run: |
           mkdir -p out/Payload
           cp -R build/Build/Products/Release-iphoneos/Niuniu.app out/Payload/
-          cd out && zip -qry "NiuniuiOS-$V.ipa" Payload && ls -la
+          cd out && zip -qry NiuniuiOS.ipa Payload && ls -la
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -50,3 +52,6 @@ jobs:
             ios/out/*.ipa
             ios/build.log
           retention-days: 14
+      - name: 上传到 3.0.7 正式版 Release（v2-latest）
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release upload v2-latest ios/out/NiuniuiOS.ipa --clobber -R ${{ github.repository }}
