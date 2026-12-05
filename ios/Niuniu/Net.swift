@@ -14,6 +14,7 @@ final class Net: NSObject, URLSessionDataDelegate {
         var firstByteMs = 0 // 收到响应头的时刻（相对开始）
         var dataMs = 0      // 从响应头到读完的时长
         var length: Int64 = -1
+        var contentRange: String?
         var error: String?
         var text: String { String(data: body, encoding: .utf8) ?? String(decoding: body, as: UTF8.self) }
     }
@@ -92,7 +93,10 @@ final class Net: NSObject, URLSessionDataDelegate {
         if let j = job(dataTask) {
             j.tResp = Date()
             j.res.firstByteMs = Int(Date().timeIntervalSince(j.t0) * 1000)
-            if let h = response as? HTTPURLResponse { j.res.code = h.statusCode }
+            if let h = response as? HTTPURLResponse {
+                j.res.code = h.statusCode
+                j.res.contentRange = h.value(forHTTPHeaderField: "Content-Range")
+            }
             j.res.type = response.mimeType ?? ""
             j.res.finalURL = response.url
             j.res.length = response.expectedContentLength

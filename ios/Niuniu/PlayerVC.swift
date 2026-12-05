@@ -260,7 +260,7 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
             loader = l
             asset = AVURLAsset(url: u, options: opts)
             asset.resourceLoader.setDelegate(l, queue: l.queue)
-        } else if let u = URL(string: url) {
+        } else if let u = URL(string: SegProxy.wantsFile(url) ? (SegProxy.shared.registerFile(url) ?? url) : url) {
             asset = AVURLAsset(url: u, options: opts)
         } else { switchSource("地址无效"); return }
         let item = AVPlayerItem(asset: asset)
