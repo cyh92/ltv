@@ -57,8 +57,14 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
     private var probeQ = [Int]()
     private var probing = false, probeBusy = false, settled = false
     private var sliding = false
-    private var landscape = true
+    private var landscape = false
     private var pendingSeek = 0.0
+    /// 最近一次确认的播放进度（换源、重试都从这里接着播）
+    private var lastPos = 0.0
+    private let stage = UIView()
+    private var fullB: UIButton!
+    private var epB: UIButton!, srcB: UIButton!
+    private var lastFull: Bool?
 
     // UI
     private let osd = UIView()
@@ -87,10 +93,12 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    override var prefersStatusBarHidden: Bool { true }
-    override var prefersHomeIndicatorAutoHidden: Bool { true }
+    private var isFull: Bool { view.bounds.width > view.bounds.height }
+    override var prefersStatusBarHidden: Bool { isFull }
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    override var prefersHomeIndicatorAutoHidden: Bool { isFull }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { landscape ? .landscape : .portrait }
-    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .portrait }
 
     // MARK: - 生命周期
 
@@ -99,9 +107,12 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
         view.backgroundColor = .black
         pv.playerLayer.player = player
         pv.playerLayer.videoGravity = .resizeAspect
-        pv.frame = view.bounds
+        stage.backgroundColor = .black
+        stage.clipsToBounds = true
+        view.addSubview(stage)
+        pv.frame = stage.bounds
         pv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(pv)
+        stage.addSubview(pv)
         player.automaticallyWaitsToMinimizeStalling = true
         if AVPictureInPictureController.isPictureInPictureSupported() {
             pip = AVPictureInPictureController(playerLayer: pv.playerLayer)
@@ -125,7 +136,6 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        rotate(landscape: true)
         showOsd()
     }
 
@@ -137,6 +147,7 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
         obs.removeAll(); itemObs.removeAll()
         player.pause()
         player.replaceCurrentItem(with: nil)
+        SegProxy.shared.reset()
         NotificationCenter.default.removeObserver(self)
         UIApplication.shared.isIdleTimerDisabled = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -145,6 +156,51 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
         landscape = false
         rotate(landscape: false)
         dismiss(animated: true) { [onClose] in onClose?() }
+    }
+
+    /// 竖屏：上面 16:9 播放、下面选集/片源；横屏（点全屏）：铺满，选集/片源改成右侧浮层
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let b = view.bounds
+        let full = isFull
+        if full {
+            stage.frame = b
+            let w = min(b.width, b.width * 0.46 + 60)
+            panel.frame = CGRect(x: b.width - w, y: 0, width: w, height: b.height)
+        } else {
+            let top = view.safeAreaInsets.top
+            let h = (b.width * 9 / 16).rounded()
+            stage.frame = CGRect(x: 0, y: top, width: b.width, height: h)
+            panel.frame = CGRect(x: 0, y: top + h, width: b.width, height: max(0, b.height - top - h))
+        }
+        if lastFull != full {
+            lastFull = full
+            applyMode(full)
+        }
+    }
+
+    private func applyMode(_ full: Bool) {
+        fullB?.setImage(UIImage(systemName: full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                                withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .medium)), for: .normal)
+        epB?.isHidden = !full
+        srcB?.isHidden = !full
+        panel.backgroundColor = full ? UIColor(red: 0.07, green: 0.07, blue: 0.09, alpha: 0.96) : bgColor
+        if full {
+            panel.isHidden = true
+        } else {
+            refreshSegTitles()
+            panel.isHidden = false
+            table.reloadData()
+            scrollToCurrent()
+        }
+        setNeedsStatusBarAppearanceUpdate()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
+    }
+
+    private func refreshSegTitles() {
+        seg.selectedSegmentIndex = curTab
+        seg.setTitle("选集 \(eps(si).count)", forSegmentAt: 0)
+        seg.setTitle("片源 \(sources.count)", forSegmentAt: 1)
     }
 
     private func rotate(landscape l: Bool) {
@@ -170,6 +226,7 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
         if ei >= a.count { ei = a.count - 1 }
         let url = a[ei].url
         started = false
+        lastPos = pos
         curUrl = url
         loadAt = Date()
         bufSince = Date()
@@ -193,10 +250,12 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
     }
 
     private func start(url: String, hls: Bool, pos: Double) {
+        SegProxy.shared.reset()
         let opts: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": Net.UA]]
         let asset: AVURLAsset
         if hls, let u = URL(string: HLSLoader.wrap(url)) {
             let l = HLSLoader()
+            l.startAt = pos
             l.onRemoved = { [weak self] sec in DispatchQueue.main.async { if sec >= 5 { self?.showStatus("已跳过 \(sec) 秒广告", 2500) } } }
             loader = l
             asset = AVURLAsset(url: u, options: opts)
@@ -211,15 +270,20 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
                 guard let self = self, it === self.player.currentItem else { return }
                 if it.status == .failed { self.playError(it.error) }
                 else if it.status == .readyToPlay, self.pendingSeek > 1 {
-                    let t = self.pendingSeek; self.pendingSeek = 0
-                    it.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600), completionHandler: nil)
+                    let t = self.pendingSeek
+                    it.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600)) { [weak self] ok in
+                        DispatchQueue.main.async {
+                            guard let self = self, it === self.player.currentItem else { return }
+                            if ok || self.started { self.pendingSeek = 0 }
+                        }
+                    }
                 }
             }
         }, item.observe(\.presentationSize, options: [.new]) { [weak self] it, _ in
             DispatchQueue.main.async { self?.sizeChanged(it.presentationSize) }
         }]
-        player.replaceCurrentItem(with: item)
         pendingSeek = pos
+        player.replaceCurrentItem(with: item)
         player.play()
         updateNowPlaying()
     }
@@ -281,7 +345,7 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
         if started && net && errN < 3 {
             errN += 1
             showStatus("网络波动，重试中（\(errN)/3）", 2500)
-            let pos = player.currentTime().seconds
+            let pos = currentPos()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8 * Double(errN)) { [weak self] in
                 guard let self = self, !self.gone else { return }
                 let keep = self.started
@@ -306,14 +370,15 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
 
     private func currentPos() -> Double {
         if pendingSeek > 0 { return pendingSeek }
+        if !started { return lastPos }
         let t = player.currentTime().seconds
-        return t.isFinite ? t : 0
+        return t.isFinite && t > 0 ? t : lastPos
     }
 
     /// 当前源不行 → 同一集换下一个源，保留进度
     private func switchSource(_ why: String) {
         guard !gone else { return }
-        let pos = max(currentPos(), started ? 0 : resumePos)
+        let pos = currentPos()
         failed.insert(si)
         let name = epName()
         var c = -1, idx = -1
@@ -330,7 +395,7 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
             si = c; ei = idx
             showStatus("\(why)，自动换到「\(sources[si].site)」", 3500)
             load(pos)
-            if panelOn { table.reloadData() }
+            if panelOn { refreshSegTitles(); table.reloadData() }
             return
         }
         watchdog?.invalidate()
@@ -443,7 +508,7 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
                     if let d = o["dur"] as? Int64, s.dur == 0 { s.dur = d }
                     if let b = o["br"] as? Int64 { s.br = b }
                 }
-                if self.panelOn && self.curTab == 1 { self.table.reloadData() }
+                if self.panelOn { self.refreshSegTitles(); if self.curTab == 1 { self.table.reloadData() } }
                 self.probeBusy = false
                 if self.probeQ.isEmpty { self.checkAllDone() } else { self.kickProbe() }
             }
@@ -464,7 +529,7 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
         sources = order.map { sources[$0] }
         failed = Set(failed.compactMap { $0 < map.count ? map[$0] : nil })
         si = map[si]
-        if panelOn { table.reloadData() }
+        if panelOn { refreshSegTitles(); table.reloadData() }
         guard autoSrc else { return }
         let cur = sources[si]
         let pos = currentPos()
@@ -485,9 +550,9 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
     // MARK: - 界面
 
     private func buildUI() {
-        osd.frame = view.bounds
+        osd.frame = stage.bounds
         osd.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(osd)
+        stage.addSubview(osd)
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         tap.delegate = self
@@ -495,8 +560,8 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
         dbl.numberOfTapsRequired = 2
         dbl.delegate = self
         tap.require(toFail: dbl)
-        view.addGestureRecognizer(tap)
-        view.addGestureRecognizer(dbl)
+        stage.addGestureRecognizer(tap)
+        stage.addGestureRecognizer(dbl)
 
         for b in [topBar, bottomBar] {
             b.translatesAutoresizingMaskIntoConstraints = false
@@ -522,14 +587,13 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
         titleL.textColor = .white
         titleL.font = .systemFont(ofSize: 17, weight: .semibold)
         titleL.lineBreakMode = .byTruncatingTail
-        let epB = textButton("选集", #selector(epTapped))
-        let srcB = textButton("换源", #selector(srcTapped))
-        let rotB = iconButton("rectangle.portrait.rotate", #selector(rotateTapped))
+        epB = textButton("选集", #selector(epTapped))
+        srcB = textButton("换源", #selector(srcTapped))
         let pipB = iconButton("pip.enter", #selector(pipTapped))
         let airplay = AVRoutePickerView()
         airplay.tintColor = .white
         airplay.activeTintColor = accent
-        let top = UIStackView(arrangedSubviews: [back, titleL, UIView(), epB, srcB, rotB, pipB, airplay])
+        let top = UIStackView(arrangedSubviews: [back, titleL, UIView(), epB, srcB, pipB, airplay])
         top.spacing = 10
         top.alignment = .center
         titleL.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -555,7 +619,8 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
         slider.addTarget(self, action: #selector(slideBegin), for: .touchDown)
         slider.addTarget(self, action: #selector(slideChange), for: .valueChanged)
         slider.addTarget(self, action: #selector(slideEnd), for: [.touchUpInside, .touchUpOutside, .touchCancel])
-        let bottom = UIStackView(arrangedSubviews: [playB, rew, fwd, curL, slider, durL])
+        fullB = iconButton("arrow.up.left.and.arrow.down.right", #selector(rotateTapped))
+        let bottom = UIStackView(arrangedSubviews: [playB, rew, fwd, curL, slider, durL, fullB])
         bottom.spacing = 12
         bottom.alignment = .center
         fill(bottomBar, bottom)
@@ -563,7 +628,7 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
         spinner.color = .white
         spinner.hidesWhenStopped = true
         spinner.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(spinner)
+        stage.addSubview(spinner)
         statusL.textColor = .white
         statusL.font = .systemFont(ofSize: 15)
         statusL.backgroundColor = UIColor(white: 0, alpha: 0.6)
@@ -573,25 +638,19 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
         statusL.textAlignment = .center
         statusL.alpha = 0
         statusL.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(statusL)
+        stage.addSubview(statusL)
         NSLayoutConstraint.activate([
-            spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor), spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            statusL.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            statusL.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -76),
-            statusL.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -80),
+            spinner.centerXAnchor.constraint(equalTo: stage.centerXAnchor), spinner.centerYAnchor.constraint(equalTo: stage.centerYAnchor),
+            statusL.centerXAnchor.constraint(equalTo: stage.centerXAnchor),
+            statusL.bottomAnchor.constraint(equalTo: stage.safeAreaLayoutGuide.bottomAnchor, constant: -64),
+            statusL.widthAnchor.constraint(lessThanOrEqualTo: stage.widthAnchor, constant: -40),
         ])
         spinner.startAnimating()
 
         // 选集 / 换源面板（右侧）
         panel.backgroundColor = UIColor(red: 0.07, green: 0.07, blue: 0.09, alpha: 0.96)
-        panel.translatesAutoresizingMaskIntoConstraints = false
         panel.isHidden = true
         view.addSubview(panel)
-        NSLayoutConstraint.activate([
-            panel.topAnchor.constraint(equalTo: view.topAnchor), panel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            panel.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.46, constant: 60),
-        ])
         seg.selectedSegmentTintColor = accent
         seg.setTitleTextAttributes([.foregroundColor: UIColor.white], for: .normal)
         seg.setTitleTextAttributes([.foregroundColor: UIColor.black], for: .selected)
@@ -663,7 +722,12 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
     }
 
     private func tick() {
-        guard !sliding, let it = player.currentItem else { return }
+        guard let it = player.currentItem else { return }
+        if started, pendingSeek == 0, player.timeControlStatus == .playing {
+            let t = player.currentTime().seconds
+            if t.isFinite && t > 0 { lastPos = t }
+        }
+        if sliding { return }
         let d = it.duration.seconds, c = currentPos()
         curL.text = fmt(c)
         if d.isFinite && d > 0 { durL.text = fmt(d); slider.value = Float(c / d) } else { durL.text = "直播"; slider.value = 0 }
@@ -681,6 +745,7 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
 
     private func seek(to t: Double) {
         seekAt = Date()
+        lastPos = max(0, t)
         player.seek(to: CMTime(seconds: max(0, t), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600))
     }
 
@@ -690,7 +755,7 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
         if player.rate > 0 { player.pause() } else { player.play() }
         refreshPlayButton(); keepOsd(); scheduleHide()
     }
-    @objc private func backTapped() { close() }
+    @objc private func backTapped() { if isFull { rotate(landscape: false) } else { close() } }
     @objc private func rotateTapped() { rotate(landscape: !landscape); scheduleHide() }
     @objc private func pipTapped() {
         guard let p = pip else { return }
@@ -701,12 +766,12 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
     @objc private func segChanged() { curTab = seg.selectedSegmentIndex; table.reloadData(); scrollToCurrent() }
 
     @objc private func tapped() {
-        if panelOn { hidePanel(); return }
+        if isFull && panelOn { hidePanel(); return }
         if osd.alpha > 0.5 { hideOsd() } else { showOsd() }
     }
 
     @objc private func doubleTapped(_ g: UITapGestureRecognizer) {
-        let x = g.location(in: view).x, w = view.bounds.width
+        let x = g.location(in: stage).x, w = stage.bounds.width
         if x < w * 0.3 { rewTapped() } else if x > w * 0.7 { fwdTapped() } else { togglePlay() }
     }
 
@@ -725,7 +790,7 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
     private func scheduleHide() {
         hideTimer?.invalidate()
         hideTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: false) { [weak self] _ in
-            guard let self = self, !self.sliding, !self.panelOn, self.player.rate > 0 else { return }
+            guard let self = self, !self.sliding, !(self.isFull && self.panelOn), self.player.rate > 0 else { return }
             self.hideOsd()
         }
     }
@@ -742,16 +807,14 @@ final class PlayerVC: UIViewController, UITableViewDataSource, UITableViewDelega
 
     private func showPanel(_ which: Int) {
         curTab = which
-        seg.selectedSegmentIndex = which
-        seg.setTitle("选集 \(eps(si).count)", forSegmentAt: 0)
-        seg.setTitle("片源 \(sources.count)", forSegmentAt: 1)
+        refreshSegTitles()
         table.reloadData()
         panel.isHidden = false
         hideOsd()
         scrollToCurrent()
     }
 
-    private func hidePanel() { panel.isHidden = true }
+    private func hidePanel() { if isFull { panel.isHidden = true } }
 
     private func scrollToCurrent() {
         let cur = curTab == 0 ? ei : (autoSrc ? 0 : si + 1)
