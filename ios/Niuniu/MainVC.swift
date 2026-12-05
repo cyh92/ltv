@@ -182,6 +182,21 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
         case "setCfg": Cfg.set(s(0), s(1)); completionHandler("")
         case "history": completionHandler(Hist.json())
         case "delHistory": Hist.remove(s(0)); completionHandler("")
+        case "cacheInfo":
+            let used = SegProxy.shared.usedBytes() + MainVC.dirSize(FileManager.default.temporaryDirectory)
+                + (URLCache.shared.currentDiskUsage) + imgScheme.usedBytes
+            let mb = (Double(used) / 1048576 * 10).rounded() / 10
+            completionHandler("{\"mb\":\(mb),\"max\":\(SegProxy.savedLimitMB())}")
+        case "cacheClear":
+            if player == nil { SegProxy.shared.reset() }
+            URLCache.shared.removeAllCachedResponses()
+            imgScheme.clear()
+            if let l = try? FileManager.default.contentsOfDirectory(at: FileManager.default.temporaryDirectory, includingPropertiesForKeys: nil) {
+                for f in l { try? FileManager.default.removeItem(at: f) }
+            }
+            WKWebsiteDataStore.default().removeData(ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast) {}
+            completionHandler("")
+        case "setCacheMax": SegProxy.shared.setLimitMB(Int(s(0)) ?? 1024); completionHandler("")
         default: completionHandler("")
         }
     }
@@ -224,6 +239,9 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
         lan:function(){return "{}";},
         apkInfo:function(){return '{"n":0}';},
         apkClean:function(){return 0;},
+        cacheInfo:function(){return s("cacheInfo")||'{"mb":0,"max":1024}';},
+        cacheClear:function(){s("cacheClear");},
+        setCacheMax:function(n){s("setCacheMax",[String(n)]);},
         fetch:function(id,u,h,t){p("fetch",[id,u,h||"",t||0]);},
         probe:function(id,u,b,m){p("probe",[id,u,b||0,m||0]);},
         play:function(j){p("play",[j]);},
@@ -236,7 +254,41 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
         splashDone:function(){}
       };
     })();
+    (function(){
+      var opts=[512,1024,2048,4096];
+      function info(){try{return JSON.parse(NN.cacheInfo());}catch(e){return {mb:0,max:1024};}}
+      function gb(m){return m>=1024?(m/1024)+" GB":m+" MB";}
+      function fix(){
+        var a=document.getElementById("sApk");
+        if(!a||a._nnios)return;
+        a._nnios=1;
+        a.innerHTML='<span>清除缓存</span><small id="sApkS"></small>';
+        var sm=a.querySelector("small");
+        function show(){sm.textContent="已用 "+info().mb+" MB，点一下清除";}
+        show();
+        var ok=function(){NN.cacheClear();setTimeout(show,400);NN.toast("缓存已清除");};
+        Object.defineProperty(a,"_ok",{get:function(){return ok;},set:function(){},configurable:true});
+        var b=document.createElement("div");
+        b.className="setrow f";b.id="sCacheMax";
+        b.innerHTML='<span>缓存上限</span><small></small>';
+        var bs=b.querySelector("small");
+        function showMax(){bs.textContent="播放缓存最多 "+gb(info().max)+"，点一下切换";}
+        showMax();
+        b._ok=function(){var k=opts.indexOf(info().max);NN.setCacheMax(opts[(k+1)%opts.length]);showMax();};
+        a.parentNode.insertBefore(b,a.nextSibling);
+      }
+      function go(){new MutationObserver(fix).observe(document.documentElement,{childList:true,subtree:true});}
+      if(document.documentElement)go();else document.addEventListener("DOMContentLoaded",go);
+    })();
     """
+
+    static func dirSize(_ u: URL) -> Int {
+        var n = 0
+        if let e = FileManager.default.enumerator(at: u, includingPropertiesForKeys: [.fileSizeKey]) {
+            for case let f as URL in e { n += (try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
+        }
+        return n
+    }
 }
 
 /// 避免 WKUserContentController 强引用控制器
@@ -279,7 +331,10 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
 final class ImgScheme: NSObject, WKURLSchemeHandler {
     private var stopped = Set<ObjectIdentifier>()
     private let lock = NSLock()
-    private let cache = NSCache<NSString, NSData>()
+    private let cache: NSCache<NSString, NSData> = { let c = NSCache<NSString, NSData>(); c.totalCostLimit = 64 << 20; return c }()
+    private var used = 0
+    var usedBytes: Int { used }
+    func clear() { cache.removeAllObjects(); used = 0 }
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url else { return }
@@ -291,6 +346,7 @@ final class ImgScheme: NSObject, WKURLSchemeHandler {
                 guard let self = self else { return }
                 if r.code >= 200 && r.code < 300 && !r.body.isEmpty {
                     self.cache.setObject(r.body as NSData, forKey: real as NSString, cost: r.body.count)
+                    self.used = min(64 << 20, self.used + r.body.count)
                     self.deliver(task, id, url, r.body, r.type.isEmpty ? "image/jpeg" : r.type)
                 } else {
                     self.lock.lock(); let gone = self.stopped.remove(id) != nil; self.lock.unlock()

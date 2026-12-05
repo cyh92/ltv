@@ -35,10 +35,28 @@ final class SegProxy {
     }
     private var jobs = [Int: Job]()
 
+    // 缓存上限（设置里可调，默认 1GB）：超过就只下播放器眼前要的，并清掉身后的
+    private var bytes = 0
+    private var limitBytes = SegProxy.savedLimitMB() << 20
+    static func savedLimitMB() -> Int { max(256, Int(Cfg.get("cacheMaxMB")) ?? 1024) }
+    func setLimitMB(_ mb: Int) {
+        Cfg.set("cacheMaxMB", String(mb))
+        q.async { self.limitBytes = max(256, mb) << 20; self.enforce() }
+    }
+    func usedBytes() -> Int { q.sync { bytes } }
+    private var roomy: Bool { bytes < limitBytes - (16 << 20) }
+    private func remove(_ u: URL) {
+        if let n = (try? FileManager.default.attributesOfItem(atPath: u.path)[.size] as? NSNumber)?.intValue { bytes = max(0, bytes - n) }
+        try? FileManager.default.removeItem(at: u)
+    }
+    private func enforce() {
+        if let j = jobs[activeJob] { trim(j) }
+        pumpFile()
+    }
+
     // mp4 等整文件：按 2MB 切块，多路并行下载（对应 Pre.java 的 CHUNK）
     static let chunk = 2 << 20
     static let aheadChunks = 60       // 领先约 120MB
-    static let maxCachedChunks = 200  // 缓存超过约 400MB 才清身后
     private final class FileJob {
         let id: Int
         let url: String
@@ -119,6 +137,7 @@ final class SegProxy {
             if let l = try? FileManager.default.contentsOfDirectory(at: self.dir, includingPropertiesForKeys: nil) {
                 for f in l { try? FileManager.default.removeItem(at: f) }
             }
+            self.bytes = 0
         }
     }
 
@@ -185,6 +204,7 @@ final class SegProxy {
                     if f.total < 0 { f.total = SegProxy.totalFrom(r) ?? -1 }
                     if r.type.contains("quicktime") { f.type = "video/quicktime" }
                     if f.total > 0, (try? r.body.write(to: self.chunkFile(f.id, i))) != nil {
+                        self.bytes += r.body.count
                         f.state[i] = 2
                         let w = f.waiters[i] ?? []; f.waiters[i] = nil
                         w.forEach { $0(true) }
@@ -219,15 +239,15 @@ final class SegProxy {
         let end = min(f.count, f.cursor + SegProxy.aheadChunks)
         while active < SegProxy.workers && i < end {
             let st = f.state[i] ?? 0
+            if i > f.cursor && !roomy { break }
             if st == 0 || (st == 3 && (f.tries[i] ?? 0) < 2) { fetchChunk(f, i) }
             i += 1
         }
         // 缓存太多时删掉身后的块（文件末尾几块常是索引，保留）
-        let cached = f.state.values.filter { $0 == 2 }.count
-        if cached > SegProxy.maxCachedChunks {
+        if bytes > limitBytes / 5 * 4 {
             for (k, v) in f.state where v == 2 && k < f.cursor - 8 && k < f.count - 3 {
                 f.state[k] = nil; f.tries[k] = nil
-                try? FileManager.default.removeItem(at: chunkFile(f.id, k))
+                remove(chunkFile(f.id, k))
             }
         }
     }
@@ -305,6 +325,7 @@ final class SegProxy {
             let s = j.segs[i]
             acc += s.dur
             if acc > SegProxy.aheadSec && i > j.cursor + 2 { break }
+            if i > j.cursor && !roomy { break }
             if s.state == 0 || (s.state == 3 && s.tries < 2) { fetch(j, i) }
             i += 1
         }
@@ -322,6 +343,7 @@ final class SegProxy {
                 guard let jj = self.jobs[jid], jj === j else { self.pump(); return }
                 let ok = r.code >= 200 && r.code < 300 && r.body.count > 0
                 if ok, (try? r.body.write(to: self.file(jid, i))) != nil {
+                    self.bytes += r.body.count
                     s.state = 2
                     if r.type.contains("mp4") { s.type = "video/mp4" }
                     let w = s.waiters; s.waiters = []
@@ -348,7 +370,7 @@ final class SegProxy {
         for i in 0..<lim where j.segs[i].state == 2 {
             j.segs[i].state = 0
             j.segs[i].tries = 0
-            try? FileManager.default.removeItem(at: file(j.id, i))
+            remove(file(j.id, i))
         }
     }
 

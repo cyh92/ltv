@@ -9,6 +9,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [])
         try? AVAudioSession.sharedInstance().setActive(true)
         SegProxy.shared.start()
+        URLCache.shared = URLCache(memoryCapacity: 16 << 20, diskCapacity: 64 << 20, diskPath: nil)
         let w = UIWindow(frame: UIScreen.main.bounds)
         w.backgroundColor = UIColor(red: 0x0B / 255.0, green: 0x0C / 255.0, blue: 0x10 / 255.0, alpha: 1)
         w.rootViewController = MainVC()
