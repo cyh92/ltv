@@ -378,8 +378,9 @@ const F = {
     F.reveal(el);
     if (!quiet && el._onfocus) el._onfocus();
     if (el.closest("#top")) $("#top").classList.remove("hide");
-    if (el.tagName === "INPUT") el.focus();
-    else if (document.activeElement && document.activeElement.tagName === "INPUT") document.activeElement.blur();
+    if (el.tagName === "INPUT") {
+      if (MOB || F.ime) el.focus();
+    } else if (document.activeElement && document.activeElement.tagName === "INPUT") document.activeElement.blur();
   },
   revealEp(el) {
     const vp = el.closest(".epvp"), list = vp && vp.firstChild;
@@ -1498,16 +1499,19 @@ const PAGES = {
     const showWords = (words, tagged, me) => {
       $("#ss").textContent = "";
       $("#sres").innerHTML = `<div class="chips sug" data-g="sug"><span class="sugh">\u5EFA\u8BAE</span>${words.map((w, i) => `<div class="chip f${i ? "" : " on"}" data-i="${i}">${esc(w)}</div>`).join("")}</div><div id="sgrid"></div>`;
-      let cur = -1, pend = 0;
-      const pick = (i) => __async(this, null, function* () {
-        if (i === cur) return;
+      let cur = -1, pend = 0, busy = null, all = [];
+      const pick = (i) => {
+        if (i !== cur) busy = load(i);
+        return busy;
+      };
+      const load = (i) => __async(this, null, function* () {
         cur = i;
         const n = ++pend;
         $$("#sres .sug .chip").forEach((c) => c.classList.toggle("on", +c.dataset.i === i));
         $("#sgrid").innerHTML = `<div class="grid">${skel(5)}</div>`;
         const r = yield byName(words[i]);
         if (n !== pend || me !== my || tok !== routeTok) return;
-        const all = tagged.concat(r.filter((x) => !tagged.some((t) => t.title === x.title && (!t.year || !x.year || t.year == x.year))));
+        all = tagged.concat(r.filter((x) => !tagged.some((t) => t.title === x.title && (!t.year || !x.year || t.year == x.year))));
         $("#sgrid").innerHTML = grid(all);
         bindCards($("#sgrid"));
         $$("#sgrid .card").forEach((c, k) => {
@@ -1518,7 +1522,25 @@ const PAGES = {
         recOpen($("#sgrid"));
       });
       $$("#sres .sug .chip").forEach((c) => {
-        c._ok = () => pick(+c.dataset.i);
+        const i = +c.dataset.i;
+        c._onfocus = () => {
+          clearTimeout(c._t);
+          c._t = setTimeout(() => {
+            if (F.cur === c) pick(i);
+          }, 280);
+        };
+        c._ok = () => __async(this, null, function* () {
+          yield pick(i);
+          if (cur !== i || me !== my || tok !== routeTok) return;
+          const k = words[i].replace(/\s+/g, "");
+          let at = all.findIndex((x) => x.title.replace(/\s+/g, "") === k);
+          if (at < 0) at = tagged.length < all.length ? tagged.length : 0;
+          const card2 = $$("#sgrid .card")[at];
+          if (card2 && card2._ok) {
+            F.set(card2, true);
+            card2._ok();
+          }
+        });
       });
       pick(0);
     };
@@ -1538,6 +1560,7 @@ const PAGES = {
       });
     };
     const ime = () => {
+      F.ime = true;
       F.set(input);
       input.focus();
     };
@@ -1571,6 +1594,23 @@ const PAGES = {
         }, 2500);
       };
       input.addEventListener("input", took);
+      input.addEventListener("focus", () => {
+        if (!F.ime) {
+          input.blur();
+          if (APP && NN.hideIme) NN.hideIme();
+        }
+      });
+      input.addEventListener("blur", () => {
+        F.ime = false;
+      });
+      input._ok = () => {
+        if (input.value.trim()) {
+          took();
+          clearTimeout(timer);
+          remember(text);
+          run();
+        } else ime();
+      };
       input.addEventListener("change", took);
       const poll = setInterval(() => {
         if (tok !== routeTok || !document.contains(input)) {

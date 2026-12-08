@@ -234,7 +234,8 @@ const F = {
     F.reveal(el);
     if (!quiet && el._onfocus) el._onfocus();
     if (el.closest("#top")) $("#top").classList.remove("hide");
-    if (el.tagName === "INPUT") el.focus(); else if (document.activeElement && document.activeElement.tagName === "INPUT") document.activeElement.blur();
+    // 电视上焦点移到输入框只是高亮，不弹输入法；按「输入法」键才真正聚焦（F.ime）
+    if (el.tagName === "INPUT") { if (MOB || F.ime) el.focus(); } else if (document.activeElement && document.activeElement.tagName === "INPUT") document.activeElement.blur();
   },
   revealEp(el) {
     const vp = el.closest(".epvp"), list = vp && vp.firstChild;
@@ -955,22 +956,35 @@ const PAGES = {
     const showWords = (words, tagged, me) => {
       $("#ss").textContent = "";
       $("#sres").innerHTML = `<div class="chips sug" data-g="sug"><span class="sugh">建议</span>${words.map((w, i) => `<div class="chip f${i ? "" : " on"}" data-i="${i}">${esc(w)}</div>`).join("")}</div><div id="sgrid"></div>`;
-      let cur = -1, pend = 0;
-      const pick = async i => {
-        if (i === cur) return;
+      let cur = -1, pend = 0, busy = null, all = [];
+      const pick = i => { if (i !== cur) busy = load(i); return busy; };
+      const load = async i => {
         cur = i; const n = ++pend;
         $$("#sres .sug .chip").forEach(c => c.classList.toggle("on", +c.dataset.i === i));
         $("#sgrid").innerHTML = `<div class="grid">${skel(5)}</div>`;
         const r = await byName(words[i]);
         if (n !== pend || me !== my || tok !== routeTok) return;
-        const all = tagged.concat(r.filter(x => !tagged.some(t => t.title === x.title && (!t.year || !x.year || t.year == x.year))));
+        all = tagged.concat(r.filter(x => !tagged.some(t => t.title === x.title && (!t.year || !x.year || t.year == x.year))));
         $("#sgrid").innerHTML = grid(all);
         bindCards($("#sgrid"));
         $$("#sgrid .card").forEach((c, k) => { const it = all[k]; if (!it.id) c._ok = () => openDetail({ id: "", type: it.type, title: it.title, year: it.year, pic: it.pic }); });
         if (tagged.length) bindIqTo($$("#sgrid .card").slice(0, tagged.length), tagged);
         recOpen($("#sgrid"));
       };
-      $$("#sres .sug .chip").forEach(c => { c._ok = () => pick(+c.dataset.i); });
+      // 建议词：遥控器移到上面就预览下面的结果；按 OK / 点它直接打开最贴合这个词的那部
+      $$("#sres .sug .chip").forEach(c => {
+        const i = +c.dataset.i;
+        c._onfocus = () => { clearTimeout(c._t); c._t = setTimeout(() => { if (F.cur === c) pick(i); }, 280); };
+        c._ok = async () => {
+          await pick(i);
+          if (cur !== i || me !== my || tok !== routeTok) return;
+          const k = words[i].replace(/\s+/g, "");
+          let at = all.findIndex(x => x.title.replace(/\s+/g, "") === k);
+          if (at < 0) at = tagged.length < all.length ? tagged.length : 0;
+          const card = $$("#sgrid .card")[at];
+          if (card && card._ok) { F.set(card, true); card._ok(); }
+        };
+      });
       pick(0);
     };
     const hot = () => {
@@ -986,7 +1000,7 @@ const PAGES = {
         bindCards(box);
       }).catch(() => {});
     };
-    const ime = () => { F.set(input); input.focus(); };
+    const ime = () => { F.ime = true; F.set(input); input.focus(); };
     const later = () => { clearTimeout(timer); timer = setTimeout(run, 450); };
     $$(".skb .key").forEach(k => {
       k._ok = () => {
@@ -1008,6 +1022,10 @@ const PAGES = {
         clearTimeout(rt); rt = setTimeout(() => { if (text === v) remember(v); }, 2500);
       };
       input.addEventListener("input", took);
+      // 不是按「输入法」键进来的聚焦（系统或别的程序抢的）就立刻失焦并收起键盘；语音助手填字不靠聚焦，照样能填
+      input.addEventListener("focus", () => { if (!F.ime) { input.blur(); if (APP && NN.hideIme) NN.hideIme(); } });
+      input.addEventListener("blur", () => { F.ime = false; });
+      input._ok = () => { if (input.value.trim()) { took(); clearTimeout(timer); remember(text); run(); } else ime(); };
       input.addEventListener("change", took);
       const poll = setInterval(() => { if (tok !== routeTok || !document.contains(input)) { clearInterval(poll); return; } took(); }, 400);
       // 搜索框上按 OK：有字就搜，空着就交给系统弹输入法
@@ -1021,7 +1039,7 @@ const PAGES = {
       return;
     }
     show();
-    F.set(text ? $(".skb .key") : input);   // 空着进来焦点就在搜索框上，按遥控器语音直接说
+    F.set(text ? $(".skb .key") : input);   // 空着进来高亮搜索框（不弹键盘），按遥控器语音直接说
     if (text) run(); else hot();
   },
 

@@ -142,6 +142,16 @@ public class MainActivity extends Activity {
     }
 
     public class Bridge {
+        /** 电视搜索框：不是用户按「输入法」键时收起系统键盘 */
+        @JavascriptInterface
+        public void hideIme() {
+            runOnUiThread(new Runnable() { public void run() {
+                if (web == null) return;
+                android.view.inputmethod.InputMethodManager m = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                if (m != null) m.hideSoftInputFromWindow(web.getWindowToken(), 0);
+            } });
+        }
+
         /** 网页启动动画结束：WebView 恢复不透明，去掉窗口背景里的狗狗 */
         @JavascriptInterface
         public void splashDone() {

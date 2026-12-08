@@ -8,8 +8,8 @@ android {
         applicationId 'com.niuniu.tv2'
         minSdk 21
         targetSdk 30
-        versionCode 70
-        versionName '3.0.11'
+        versionCode 71
+        versionName '3.0.12'
     }
     signingConfigs {
         niuniu {
