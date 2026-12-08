@@ -1328,20 +1328,14 @@ const PAGES = {
     const KEYS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890".split("");
     if (MOB) $("#page").innerHTML = `<div class="scroll srch"><div class="sbox">${ICON_SEARCH}<input id="q" type="search" placeholder="\u7247\u540D\u3001\u6F14\u5458\uFF0C\u6216\u62FC\u97F3\u9996\u5B57\u6BCD\u5982 XCLF" enterkeyhint="search"></div>
       <div class="pagehead sec"><h2 id="sh">\u5927\u5BB6\u90FD\u5728\u770B</h2><span id="ss"></span></div><div id="sres"></div></div>`;
-    else $("#page").innerHTML = `<div class="skb"><div class="sq" id="sq"><span id="sqt"></span><i>\u62FC\u97F3\u9996\u5B57\u6BCD\uFF0C\u5982 XCLF</i></div>
+    else $("#page").innerHTML = `<div class="skb"><input id="q" class="sq f" type="text" autocomplete="off" placeholder="\u62FC\u97F3\u9996\u5B57\u6BCD\u5982 XCLF\uFF0C\u6216\u8BF4\u7247\u540D">
       <div class="keys" data-g="kb">${KEYS.map((k) => `<div class="key f" data-k="${k}">${k}</div>`).join("")}
-      <div class="key f wide" data-k="clr">\u6E05\u7A7A</div><div class="key f wide" data-k="del">\u5220\u9664</div><div class="key f wide" data-k="mic">\u8BED\u97F3</div><div class="key f wide" data-k="ime">\u8F93\u5165\u6CD5</div></div>
-      <input id="q" class="imeq" value=""></div>
+      <div class="key f wide" data-k="clr">\u6E05\u7A7A</div><div class="key f wide" data-k="del">\u5220\u9664</div><div class="key f wide" data-k="ime">\u8F93\u5165\u6CD5</div></div></div>
       <div class="scroll srch" data-pad="6"><div class="pagehead sec"><h2 id="sh">\u5927\u5BB6\u90FD\u5728\u770B</h2><span id="ss"></span></div><div id="sres"></div></div>`;
     const input = $("#q");
     let text = q || "", timer = 0, my = 0;
     const show = () => {
-      if (MOB) {
-        if (input.value !== text) input.value = text;
-        return;
-      }
-      $("#sqt").textContent = text;
-      $("#sq").classList.toggle("has", !!text);
+      if (input.value.trim() !== text) input.value = text;
     };
     const isLetters = (v) => /^[a-z0-9]+$/i.test(v);
     const SH = "shist";
@@ -1536,26 +1530,8 @@ const PAGES = {
       });
     };
     const ime = () => {
-      input.value = text;
+      F.set(input);
       input.focus();
-    };
-    window.nnVoice = (t, fail) => {
-      if (route.name !== "search" || tok !== routeTok) return;
-      t = String(t || "").replace(/[。，！？.,!?\s]+$/, "").trim();
-      if (fail) {
-        toast("\u8FD9\u53F0\u673A\u5668\u6CA1\u6709\u8BED\u97F3\u8BC6\u522B\uFF0C\u8BF7\u7528\u8F93\u5165\u6CD5\u91CC\u7684\u8BED\u97F3");
-        if (!MOB) ime();
-        return;
-      }
-      if (!t) return;
-      text = t.slice(0, 30);
-      remember(text);
-      show();
-      run();
-    };
-    const mic = () => {
-      if (APP && NN.listen && NN.listen()) return;
-      window.nnVoice("", 1);
     };
     const later = () => {
       clearTimeout(timer);
@@ -1569,33 +1545,42 @@ const PAGES = {
         else if (c === "ime") {
           ime();
           return;
-        } else if (c === "mic") {
-          mic();
-          return;
         } else if (text.length < 20) text += c;
         show();
         later();
       };
     });
-    if (!MOB) input.addEventListener("keydown", (e) => {
-      if (e.keyCode === 13) {
-        e.preventDefault();
-        text = input.value.trim();
-        remember(text);
-        input.blur();
-        show();
-        run();
-        F.set($(".skb .key"));
-      }
-    });
-    if (!MOB) input.addEventListener("blur", () => {
-      if (input.value.trim() && input.value.trim() !== text) {
-        text = input.value.trim();
-        remember(text);
-        show();
-        run();
-      }
-    });
+    if (!MOB) {
+      let rt = 0;
+      const took = () => {
+        const v = input.value.replace(/[。，！？.,!?]+$/, "").trim();
+        if (v === text) return;
+        text = v.slice(0, 30);
+        later();
+        clearTimeout(rt);
+        rt = setTimeout(() => {
+          if (text === v) remember(v);
+        }, 2500);
+      };
+      input.addEventListener("input", took);
+      input.addEventListener("change", took);
+      const poll = setInterval(() => {
+        if (tok !== routeTok || !document.contains(input)) {
+          clearInterval(poll);
+          return;
+        }
+        took();
+      }, 400);
+      input.addEventListener("keydown", (e) => {
+        if (e.keyCode === 13 && input.value.trim()) {
+          e.preventDefault();
+          took();
+          clearTimeout(timer);
+          remember(text);
+          run();
+        }
+      });
+    }
     if (MOB) {
       input.addEventListener("input", () => {
         text = input.value.trim();
@@ -1619,13 +1604,9 @@ const PAGES = {
       return;
     }
     show();
-    F.set($(".skb .key"));
+    F.set(text ? $(".skb .key") : input);
     if (text) run();
     else hot();
-    if (voiceNext) {
-      voiceNext = 0;
-      setTimeout(mic, 300);
-    }
   },
   history(tok) {
     const list = histAll();
@@ -1841,14 +1822,6 @@ document.addEventListener("keydown", (e) => {
     window.nnMenu();
   }
 });
-let voiceNext = 0;
-window.nnSearchKey = () => {
-  if (MOB) return;
-  if ($("#layer").classList.contains("on")) closeLayer();
-  voiceNext = 1;
-  if (route && route.name === "search") render("search");
-  else go("search");
-};
 window.nnMenu = () => {
   if (F.cur && F.cur._menu) F.cur._menu();
 };

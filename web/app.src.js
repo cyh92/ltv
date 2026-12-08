@@ -845,14 +845,14 @@ const PAGES = {
     const KEYS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890".split("");
     if (MOB) $("#page").innerHTML = `<div class="scroll srch"><div class="sbox">${ICON_SEARCH}<input id="q" type="search" placeholder="片名、演员，或拼音首字母如 XCLF" enterkeyhint="search"></div>
       <div class="pagehead sec"><h2 id="sh">大家都在看</h2><span id="ss"></span></div><div id="sres"></div></div>`;
-    else $("#page").innerHTML = `<div class="skb"><div class="sq" id="sq"><span id="sqt"></span><i>拼音首字母，如 XCLF</i></div>
+    // 搜索框是真的输入框（像 TVBox）：遥控器语音、输入法都能直接填进来，填进来就搜
+    else $("#page").innerHTML = `<div class="skb"><input id="q" class="sq f" type="text" autocomplete="off" placeholder="拼音首字母如 XCLF，或说片名">
       <div class="keys" data-g="kb">${KEYS.map(k => `<div class="key f" data-k="${k}">${k}</div>`).join("")}
-      <div class="key f wide" data-k="clr">清空</div><div class="key f wide" data-k="del">删除</div><div class="key f wide" data-k="mic">语音</div><div class="key f wide" data-k="ime">输入法</div></div>
-      <input id="q" class="imeq" value=""></div>
+      <div class="key f wide" data-k="clr">清空</div><div class="key f wide" data-k="del">删除</div><div class="key f wide" data-k="ime">输入法</div></div></div>
       <div class="scroll srch" data-pad="6"><div class="pagehead sec"><h2 id="sh">大家都在看</h2><span id="ss"></span></div><div id="sres"></div></div>`;
     const input = $("#q");
     let text = q || "", timer = 0, my = 0;
-    const show = () => { if (MOB) { if (input.value !== text) input.value = text; return; } $("#sqt").textContent = text; $("#sq").classList.toggle("has", !!text); };
+    const show = () => { if (input.value.trim() !== text) input.value = text; };
     const isLetters = v => /^[a-z0-9]+$/i.test(v);
     // 搜索记录：最近 12 条。拼音首字母搜的记打开的片名，中文/语音搜的记搜的词
     const SH = "shist";
@@ -982,16 +982,7 @@ const PAGES = {
         bindCards(box);
       }).catch(() => {});
     };
-    // 语音：系统语音识别，识别出的文字直接搜；机器没有语音识别就改用输入法
-    const ime = () => { input.value = text; input.focus(); };
-    window.nnVoice = (t, fail) => {
-      if (route.name !== "search" || tok !== routeTok) return;
-      t = String(t || "").replace(/[。，！？.,!?\s]+$/, "").trim();
-      if (fail) { toast("这台机器没有语音识别，请用输入法里的语音"); if (!MOB) ime(); return; }
-      if (!t) return;
-      text = t.slice(0, 30); remember(text); show(); run();
-    };
-    const mic = () => { if (APP && NN.listen && NN.listen()) return; window.nnVoice("", 1); };
+    const ime = () => { F.set(input); input.focus(); };
     const later = () => { clearTimeout(timer); timer = setTimeout(run, 450); };
     $$(".skb .key").forEach(k => {
       k._ok = () => {
@@ -999,13 +990,25 @@ const PAGES = {
         if (c === "clr") text = "";
         else if (c === "del") text = text.slice(0, -1);
         else if (c === "ime") { ime(); return; }
-        else if (c === "mic") { mic(); return; }
         else if (text.length < 20) text += c;
         show(); later();
       };
     });
-    if (!MOB) input.addEventListener("keydown", e => { if (e.keyCode === 13) { e.preventDefault(); text = input.value.trim(); remember(text); input.blur(); show(); run(); F.set($(".skb .key")); } });
-    if (!MOB) input.addEventListener("blur", () => { if (input.value.trim() && input.value.trim() !== text) { text = input.value.trim(); remember(text); show(); run(); } });
+    if (!MOB) {
+      // 语音/输入法填进来的字：input 事件之外再每 0.4 秒对一次（有的语音助手直接改值不发事件），稳定 2.5 秒记入搜索记录
+      let rt = 0;
+      const took = () => {
+        const v = input.value.replace(/[。，！？.,!?]+$/, "").trim();
+        if (v === text) return;
+        text = v.slice(0, 30); later();
+        clearTimeout(rt); rt = setTimeout(() => { if (text === v) remember(v); }, 2500);
+      };
+      input.addEventListener("input", took);
+      input.addEventListener("change", took);
+      const poll = setInterval(() => { if (tok !== routeTok || !document.contains(input)) { clearInterval(poll); return; } took(); }, 400);
+      // 搜索框上按 OK：有字就搜，空着就交给系统弹输入法
+      input.addEventListener("keydown", e => { if (e.keyCode === 13 && input.value.trim()) { e.preventDefault(); took(); clearTimeout(timer); remember(text); run(); } });
+    }
     if (MOB) {
       input.addEventListener("input", () => { text = input.value.trim(); later(); });
       input.addEventListener("keydown", e => { if (e.keyCode === 13) { e.preventDefault(); text = input.value.trim(); remember(text); input.blur(); run(); } });
@@ -1014,9 +1017,8 @@ const PAGES = {
       return;
     }
     show();
-    F.set($(".skb .key"));
+    F.set(text ? $(".skb .key") : input);   // 空着进来焦点就在搜索框上，按遥控器语音直接说
     if (text) run(); else hot();
-    if (voiceNext) { voiceNext = 0; setTimeout(mic, 300); }
   },
 
   history(tok) {
@@ -1160,14 +1162,6 @@ document.addEventListener("keydown", e => {
     window.nnMenu();
   }
 });
-// 遥控器「搜索」键：到搜索页直接开语音
-let voiceNext = 0;
-window.nnSearchKey = () => {
-  if (MOB) return;
-  if ($("#layer").classList.contains("on")) closeLayer();
-  voiceNext = 1;
-  if (route && route.name === "search") render("search"); else go("search");
-};
 window.nnMenu = () => { if (F.cur && F.cur._menu) F.cur._menu(); };
 
 /* ---------------- 启动 ---------------- */
