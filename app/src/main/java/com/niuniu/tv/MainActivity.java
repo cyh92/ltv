@@ -6,6 +6,8 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
+import android.speech.RecognizerIntent;
+import java.util.ArrayList;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -223,8 +225,37 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** 搜索页「语音」键：调系统语音识别，识别完回调网页 nnVoice(文字)；机器没有语音识别返回 false，网页改用输入法 */
+        @JavascriptInterface
+        public boolean listen() {
+            final Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN");
+            i.putExtra(RecognizerIntent.EXTRA_PROMPT, "说出片名或演员");
+            i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            if (i.resolveActivity(getPackageManager()) == null) return false;
+            runOnUiThread(new Runnable() { public void run() {
+                try { startActivityForResult(i, REQ_VOICE); }
+                catch (Exception e) { js("window.nnVoice&&nnVoice('',1)"); }
+            } });
+            return true;
+        }
+
         @JavascriptInterface
         public void exit() { runOnUiThread(new Runnable() { public void run() { finish(); } }); }
+    }
+
+    private static final int REQ_VOICE = 7301;
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != REQ_VOICE) return;
+        String t = "";
+        if (res == RESULT_OK && data != null) {
+            ArrayList<String> r = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            if (r != null && !r.isEmpty() && r.get(0) != null) t = r.get(0).trim();
+        }
+        js("window.nnVoice&&nnVoice(" + JSONObject.quote(t) + ")");
     }
 
     private volatile boolean searching, paused;
@@ -271,6 +302,11 @@ public class MainActivity extends Activity {
                     }
                 });
             }
+            return true;
+        }
+        // 遥控器上的「搜索」键：进搜索页并开语音
+        if (k == KeyEvent.KEYCODE_SEARCH) {
+            if (e.getAction() == KeyEvent.ACTION_UP) js("window.nnSearchKey&&nnSearchKey()");
             return true;
         }
         if (k == KeyEvent.KEYCODE_MENU && e.getAction() == KeyEvent.ACTION_UP) {

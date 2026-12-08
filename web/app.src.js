@@ -273,7 +273,10 @@ const F = {
       const h = anchor.offsetHeight;
       let y = sc._y || 0;
       const topPad = sc.dataset.pad ? parseFloat(sc.dataset.pad) * rem() : 6 * rem();
-      if (anchor.classList.contains("hero") || anchor.classList.contains("dt") || top < topPad) y = 0;
+      // 网格第一排：整页回到顶，标题、分类和筛选条件都露出来（放得下才这样）
+      const g1 = anchor.classList.contains("grid-item") && anchor.parentNode && anchor.parentNode.firstElementChild;
+      const firstRow = g1 && Math.abs(g1.offsetTop - anchor.offsetTop) < 4 && top + h < pageH - 2 * rem();
+      if (anchor.classList.contains("hero") || anchor.classList.contains("dt") || top < topPad || firstRow) y = 0;
       else if (top - y < topPad) y = top - topPad;
       else if (top + h - y > pageH - 2 * rem()) y = top + h - pageH + 2 * rem();
       y = Math.max(0, Math.min(y, Math.max(0, sc.scrollHeight - pageH + 2 * rem())));
@@ -598,7 +601,7 @@ const PAGES = {
       <div class="fsum" id="fsum"></div>
       <div class="grid" id="grid">${skel(14)}</div></div>`;
     const grid = $("#grid"), seen = {};
-    let start = 0, start2 = 0, phase = 0, busy = false, end = false, my = 0;
+    let start = 0, start2 = 0, phase = 0, busy = false, end = false, my = 0, focusGrid = false;
     const sum = () => { const e = $("#fsum"); e.textContent = ci === "f" ? fLabel(key, fv) : ""; e.style.display = ci === "f" ? "" : "none"; };
     // 当前列表的数据来源：先榜单（phase 0），翻完有备用标签就接筛选接口（phase 1）
     const src = () => {
@@ -625,6 +628,8 @@ const PAGES = {
         if (done && ph === 0 && c && c[4] != null) { phase = 1; end = false; } else end = done;
         $("#cnt").textContent = "";
         if (first && !grid.children.length) grid.innerHTML = `<div class="empty">暂无内容</div>`;
+        // 筛选确定后：焦点落到第一张海报，页面从顶上显示
+        if (first && focusGrid) { focusGrid = false; const c0 = $(".card.f", grid); if (c0 && !$("#layer").classList.contains("on")) F.set(c0, true); }
         busy = false;
         // 这一页全是重复的（榜单和筛选接口重合），或刚切到接续阶段：马上再拉一页
         if (!end && (!items.length || (ph === 0 && phase === 1)) && grid.children.length < 28) load();
@@ -656,7 +661,7 @@ const PAGES = {
         fv = v.slice(); store.set("flt:" + key, fv);
         if (isDef) { if (was !== "f") return; ci = 0; } else { if (was === "f" && grid._fv === fv.join()) return; ci = "f"; }
         grid._fv = fv.join();
-        store.set("chip:" + key, ci); mark(); reload();
+        store.set("chip:" + key, ci); mark(); focusGrid = true; reload();
         l._prev = $("#page .chip.on") || fch;
       };
     };
@@ -842,13 +847,31 @@ const PAGES = {
       <div class="pagehead sec"><h2 id="sh">大家都在看</h2><span id="ss"></span></div><div id="sres"></div></div>`;
     else $("#page").innerHTML = `<div class="skb"><div class="sq" id="sq"><span id="sqt"></span><i>拼音首字母，如 XCLF</i></div>
       <div class="keys" data-g="kb">${KEYS.map(k => `<div class="key f" data-k="${k}">${k}</div>`).join("")}
-      <div class="key f wide" data-k="clr">清空</div><div class="key f wide" data-k="del">删除</div><div class="key f wide" data-k="ime">输入法</div></div>
+      <div class="key f wide" data-k="clr">清空</div><div class="key f wide" data-k="del">删除</div><div class="key f wide" data-k="mic">语音</div><div class="key f wide" data-k="ime">输入法</div></div>
       <input id="q" class="imeq" value=""></div>
       <div class="scroll srch" data-pad="6"><div class="pagehead sec"><h2 id="sh">大家都在看</h2><span id="ss"></span></div><div id="sres"></div></div>`;
     const input = $("#q");
     let text = q || "", timer = 0, my = 0;
     const show = () => { if (MOB) { if (input.value !== text) input.value = text; return; } $("#sqt").textContent = text; $("#sq").classList.toggle("has", !!text); };
     const isLetters = v => /^[a-z0-9]+$/i.test(v);
+    // 搜索记录：最近 12 条。拼音首字母搜的记打开的片名，中文/语音搜的记搜的词
+    const SH = "shist";
+    const remember = w => { w = String(w || "").trim(); if (!w || isLetters(w)) return; const l = store.get(SH, []).filter(x => x !== w); l.unshift(w); store.set(SH, l.slice(0, 12)); };
+    const recOpen = box => $$(".card", box).forEach(c => {
+      if (c._rec) return; c._rec = 1;
+      const o = c._ok; c._ok = () => { const v = text.trim(); remember(isLetters(v) ? c.dataset.title || ($(".t", c) || {}).textContent : v); if (o) o(); };
+    });
+    const histChips = () => {
+      const l = store.get(SH, []);
+      if (!l.length) return "";
+      return `<div class="chips sug" data-g="shist"><span class="sugh">搜索记录</span>${l.map((w, i) => `<div class="chip f" data-i="${i}">${esc(w)}</div>`).join("")}<div class="chip f" data-i="clr">清除</div></div>`;
+    };
+    const bindHist = () => $$("#sres [data-g=shist] .chip").forEach(c => {
+      c._ok = () => {
+        if (c.dataset.i === "clr") { store.set(SH, []); const b = $("#sres [data-g=shist]"); if (b) b.parentNode.removeChild(b); toast("搜索记录已清除"); if (!MOB) F.set($(".skb .key")); return; }
+        text = store.get(SH, [])[+c.dataset.i] || ""; show(); run();
+      };
+    });
     const grid = items => `<div class="grid">${items.map(it => card(it, { sub: it.sub, cls: "grid-item" })).join("")}</div>`;
     const cidType = c => (c === 1 ? "movie" : "tv");
     const iqSuggest = async v => {
@@ -913,6 +936,7 @@ const PAGES = {
         $("#sres").innerHTML = items.length ? grid(items) : `<div class="empty">没搜到「${esc(v)}」</div>`;
         bindCards($("#sres"));
         if (iq) bindIq(items);
+        recOpen($("#sres"));
       } catch (e) { if (me === my) $("#sres").innerHTML = `<div class="empty">搜索失败，稍后再试</div>`; }
     };
     // 按片名搜（建议词）：豆瓣有就出海报；没有也给一张卡，点开直接按片名找片源
@@ -940,34 +964,51 @@ const PAGES = {
         bindCards($("#sgrid"));
         $$("#sgrid .card").forEach((c, k) => { const it = all[k]; if (!it.id) c._ok = () => openDetail({ id: "", type: it.type, title: it.title, year: it.year, pic: it.pic }); });
         if (tagged.length) bindIqTo($$("#sgrid .card").slice(0, tagged.length), tagged);
+        recOpen($("#sgrid"));
       };
       $$("#sres .sug .chip").forEach(c => { c._ok = () => pick(+c.dataset.i); });
       pick(0);
     };
     const hot = () => {
       $("#sh").textContent = "大家都在看"; $("#ss").textContent = "";
+      const me = ++my;
+      $("#sres").innerHTML = histChips() + `<div id="shot"></div>`;
+      bindHist();
       dbList("movie", "热门", "全部", 0, 15).then(d => {
-        if (tok !== routeTok || text.trim()) return;
-        $("#sres").innerHTML = grid(d.items.map(it => Object.assign(it, { sub: short(it.sub).split(" · ")[0] })));
-        bindCards($("#sres"));
+        if (tok !== routeTok || text.trim() || me !== my) return;
+        const box = $("#shot");
+        if (!box) return;
+        box.innerHTML = grid(d.items.map(it => Object.assign(it, { sub: short(it.sub).split(" · ")[0] })));
+        bindCards(box);
       }).catch(() => {});
     };
+    // 语音：系统语音识别，识别出的文字直接搜；机器没有语音识别就改用输入法
+    const ime = () => { input.value = text; input.focus(); };
+    window.nnVoice = (t, fail) => {
+      if (route.name !== "search" || tok !== routeTok) return;
+      t = String(t || "").replace(/[。，！？.,!?\s]+$/, "").trim();
+      if (fail) { toast("这台机器没有语音识别，请用输入法里的语音"); if (!MOB) ime(); return; }
+      if (!t) return;
+      text = t.slice(0, 30); remember(text); show(); run();
+    };
+    const mic = () => { if (APP && NN.listen && NN.listen()) return; window.nnVoice("", 1); };
     const later = () => { clearTimeout(timer); timer = setTimeout(run, 450); };
     $$(".skb .key").forEach(k => {
       k._ok = () => {
         const c = k.dataset.k;
         if (c === "clr") text = "";
         else if (c === "del") text = text.slice(0, -1);
-        else if (c === "ime") { input.value = text; input.focus(); return; }
+        else if (c === "ime") { ime(); return; }
+        else if (c === "mic") { mic(); return; }
         else if (text.length < 20) text += c;
         show(); later();
       };
     });
-    if (!MOB) input.addEventListener("keydown", e => { if (e.keyCode === 13) { e.preventDefault(); text = input.value.trim(); input.blur(); show(); run(); F.set($(".skb .key")); } });
-    if (!MOB) input.addEventListener("blur", () => { if (input.value.trim() && input.value.trim() !== text) { text = input.value.trim(); show(); run(); } });
+    if (!MOB) input.addEventListener("keydown", e => { if (e.keyCode === 13) { e.preventDefault(); text = input.value.trim(); remember(text); input.blur(); show(); run(); F.set($(".skb .key")); } });
+    if (!MOB) input.addEventListener("blur", () => { if (input.value.trim() && input.value.trim() !== text) { text = input.value.trim(); remember(text); show(); run(); } });
     if (MOB) {
       input.addEventListener("input", () => { text = input.value.trim(); later(); });
-      input.addEventListener("keydown", e => { if (e.keyCode === 13) { e.preventDefault(); text = input.value.trim(); input.blur(); run(); } });
+      input.addEventListener("keydown", e => { if (e.keyCode === 13) { e.preventDefault(); text = input.value.trim(); remember(text); input.blur(); run(); } });
       show();
       if (text) run(); else { hot(); setTimeout(() => input.focus(), 300); }
       return;
@@ -975,6 +1016,7 @@ const PAGES = {
     show();
     F.set($(".skb .key"));
     if (text) run(); else hot();
+    if (voiceNext) { voiceNext = 0; setTimeout(mic, 300); }
   },
 
   history(tok) {
@@ -1118,6 +1160,14 @@ document.addEventListener("keydown", e => {
     window.nnMenu();
   }
 });
+// 遥控器「搜索」键：到搜索页直接开语音
+let voiceNext = 0;
+window.nnSearchKey = () => {
+  if (MOB) return;
+  if ($("#layer").classList.contains("on")) closeLayer();
+  voiceNext = 1;
+  if (route && route.name === "search") render("search"); else go("search");
+};
 window.nnMenu = () => { if (F.cur && F.cur._menu) F.cur._menu(); };
 
 /* ---------------- 启动 ---------------- */

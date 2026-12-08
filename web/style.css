@@ -297,9 +297,8 @@ body:not(.poster) #bg .aur{background:radial-gradient(42% 34% at 16% 14%,rgba(25
 .skb .keys{display:flex;flex-wrap:wrap}
 .skb .key{width:calc((100% - 2.5rem) / 6);margin:0 .5rem .5rem 0;height:2.9rem;line-height:2.9rem;text-align:center;font-size:1.25rem;border-radius:.6rem;background:var(--gl);border:1px solid var(--gb)}
 .skb .key:nth-child(6n){margin-right:0}
-.skb .key.wide{width:calc((100% - 1rem) / 3);font-size:1.05rem}
-.skb .key.wide:nth-child(6n){margin-right:.5rem}
-.skb .key[data-k=ime]{margin-right:0}
+.skb .key.wide{width:calc((100% - .5rem) / 2);font-size:1.05rem;margin-right:.5rem}
+.skb .key[data-k=del],.skb .key[data-k=ime]{margin-right:0}
 .skb .key.focus{background:linear-gradient(90deg,var(--ac),var(--ac2));border-color:transparent;color:#fff}
 .skb .imeq{position:absolute;left:-999px;top:0;width:10px;opacity:0}
 .scroll.srch{left:25rem}

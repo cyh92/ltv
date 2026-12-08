@@ -429,7 +429,9 @@ const F = {
       const h = anchor.offsetHeight;
       let y = sc._y || 0;
       const topPad = sc.dataset.pad ? parseFloat(sc.dataset.pad) * rem() : 6 * rem();
-      if (anchor.classList.contains("hero") || anchor.classList.contains("dt") || top < topPad) y = 0;
+      const g1 = anchor.classList.contains("grid-item") && anchor.parentNode && anchor.parentNode.firstElementChild;
+      const firstRow = g1 && Math.abs(g1.offsetTop - anchor.offsetTop) < 4 && top + h < pageH - 2 * rem();
+      if (anchor.classList.contains("hero") || anchor.classList.contains("dt") || top < topPad || firstRow) y = 0;
       else if (top - y < topPad) y = top - topPad;
       else if (top + h - y > pageH - 2 * rem()) y = top + h - pageH + 2 * rem();
       y = Math.max(0, Math.min(y, Math.max(0, sc.scrollHeight - pageH + 2 * rem())));
@@ -926,7 +928,7 @@ const PAGES = {
       <div class="fsum" id="fsum"></div>
       <div class="grid" id="grid">${skel(14)}</div></div>`;
     const grid = $("#grid"), seen = {};
-    let start = 0, start2 = 0, phase = 0, busy = false, end = false, my = 0;
+    let start = 0, start2 = 0, phase = 0, busy = false, end = false, my = 0, focusGrid = false;
     const sum = () => {
       const e = $("#fsum");
       e.textContent = ci === "f" ? fLabel(key, fv) : "";
@@ -971,6 +973,11 @@ const PAGES = {
         } else end = done;
         $("#cnt").textContent = "";
         if (first && !grid.children.length) grid.innerHTML = `<div class="empty">\u6682\u65E0\u5185\u5BB9</div>`;
+        if (first && focusGrid) {
+          focusGrid = false;
+          const c0 = $(".card.f", grid);
+          if (c0 && !$("#layer").classList.contains("on")) F.set(c0, true);
+        }
         busy = false;
         if (!end && (!items.length || ph === 0 && phase === 1) && grid.children.length < 28) load();
         return;
@@ -1034,6 +1041,7 @@ const PAGES = {
         grid._fv = fv.join();
         store.set("chip:" + key, ci);
         mark();
+        focusGrid = true;
         reload();
         l._prev = $("#page .chip.on") || fch;
       };
@@ -1322,7 +1330,7 @@ const PAGES = {
       <div class="pagehead sec"><h2 id="sh">\u5927\u5BB6\u90FD\u5728\u770B</h2><span id="ss"></span></div><div id="sres"></div></div>`;
     else $("#page").innerHTML = `<div class="skb"><div class="sq" id="sq"><span id="sqt"></span><i>\u62FC\u97F3\u9996\u5B57\u6BCD\uFF0C\u5982 XCLF</i></div>
       <div class="keys" data-g="kb">${KEYS.map((k) => `<div class="key f" data-k="${k}">${k}</div>`).join("")}
-      <div class="key f wide" data-k="clr">\u6E05\u7A7A</div><div class="key f wide" data-k="del">\u5220\u9664</div><div class="key f wide" data-k="ime">\u8F93\u5165\u6CD5</div></div>
+      <div class="key f wide" data-k="clr">\u6E05\u7A7A</div><div class="key f wide" data-k="del">\u5220\u9664</div><div class="key f wide" data-k="mic">\u8BED\u97F3</div><div class="key f wide" data-k="ime">\u8F93\u5165\u6CD5</div></div>
       <input id="q" class="imeq" value=""></div>
       <div class="scroll srch" data-pad="6"><div class="pagehead sec"><h2 id="sh">\u5927\u5BB6\u90FD\u5728\u770B</h2><span id="ss"></span></div><div id="sres"></div></div>`;
     const input = $("#q");
@@ -1336,6 +1344,44 @@ const PAGES = {
       $("#sq").classList.toggle("has", !!text);
     };
     const isLetters = (v) => /^[a-z0-9]+$/i.test(v);
+    const SH = "shist";
+    const remember = (w) => {
+      w = String(w || "").trim();
+      if (!w || isLetters(w)) return;
+      const l = store.get(SH, []).filter((x) => x !== w);
+      l.unshift(w);
+      store.set(SH, l.slice(0, 12));
+    };
+    const recOpen = (box) => $$(".card", box).forEach((c) => {
+      if (c._rec) return;
+      c._rec = 1;
+      const o = c._ok;
+      c._ok = () => {
+        const v = text.trim();
+        remember(isLetters(v) ? c.dataset.title || ($(".t", c) || {}).textContent : v);
+        if (o) o();
+      };
+    });
+    const histChips = () => {
+      const l = store.get(SH, []);
+      if (!l.length) return "";
+      return `<div class="chips sug" data-g="shist"><span class="sugh">\u641C\u7D22\u8BB0\u5F55</span>${l.map((w, i) => `<div class="chip f" data-i="${i}">${esc(w)}</div>`).join("")}<div class="chip f" data-i="clr">\u6E05\u9664</div></div>`;
+    };
+    const bindHist = () => $$("#sres [data-g=shist] .chip").forEach((c) => {
+      c._ok = () => {
+        if (c.dataset.i === "clr") {
+          store.set(SH, []);
+          const b = $("#sres [data-g=shist]");
+          if (b) b.parentNode.removeChild(b);
+          toast("\u641C\u7D22\u8BB0\u5F55\u5DF2\u6E05\u9664");
+          if (!MOB) F.set($(".skb .key"));
+          return;
+        }
+        text = store.get(SH, [])[+c.dataset.i] || "";
+        show();
+        run();
+      };
+    });
     const grid = (items) => `<div class="grid">${items.map((it) => card(it, { sub: it.sub, cls: "grid-item" })).join("")}</div>`;
     const cidType = (c) => c === 1 ? "movie" : "tv";
     const iqSuggest = (v) => __async(this, null, function* () {
@@ -1432,6 +1478,7 @@ const PAGES = {
         $("#sres").innerHTML = items.length ? grid(items) : `<div class="empty">\u6CA1\u641C\u5230\u300C${esc(v)}\u300D</div>`;
         bindCards($("#sres"));
         if (iq) bindIq(items);
+        recOpen($("#sres"));
       } catch (e) {
         if (me === my) $("#sres").innerHTML = `<div class="empty">\u641C\u7D22\u5931\u8D25\uFF0C\u7A0D\u540E\u518D\u8BD5</div>`;
       }
@@ -1466,6 +1513,7 @@ const PAGES = {
           if (!it.id) c._ok = () => openDetail({ id: "", type: it.type, title: it.title, year: it.year, pic: it.pic });
         });
         if (tagged.length) bindIqTo($$("#sgrid .card").slice(0, tagged.length), tagged);
+        recOpen($("#sgrid"));
       });
       $$("#sres .sug .chip").forEach((c) => {
         c._ok = () => pick(+c.dataset.i);
@@ -1475,12 +1523,39 @@ const PAGES = {
     const hot = () => {
       $("#sh").textContent = "\u5927\u5BB6\u90FD\u5728\u770B";
       $("#ss").textContent = "";
+      const me = ++my;
+      $("#sres").innerHTML = histChips() + `<div id="shot"></div>`;
+      bindHist();
       dbList("movie", "\u70ED\u95E8", "\u5168\u90E8", 0, 15).then((d) => {
-        if (tok !== routeTok || text.trim()) return;
-        $("#sres").innerHTML = grid(d.items.map((it) => Object.assign(it, { sub: short(it.sub).split(" \xB7 ")[0] })));
-        bindCards($("#sres"));
+        if (tok !== routeTok || text.trim() || me !== my) return;
+        const box = $("#shot");
+        if (!box) return;
+        box.innerHTML = grid(d.items.map((it) => Object.assign(it, { sub: short(it.sub).split(" \xB7 ")[0] })));
+        bindCards(box);
       }).catch(() => {
       });
+    };
+    const ime = () => {
+      input.value = text;
+      input.focus();
+    };
+    window.nnVoice = (t, fail) => {
+      if (route.name !== "search" || tok !== routeTok) return;
+      t = String(t || "").replace(/[。，！？.,!?\s]+$/, "").trim();
+      if (fail) {
+        toast("\u8FD9\u53F0\u673A\u5668\u6CA1\u6709\u8BED\u97F3\u8BC6\u522B\uFF0C\u8BF7\u7528\u8F93\u5165\u6CD5\u91CC\u7684\u8BED\u97F3");
+        if (!MOB) ime();
+        return;
+      }
+      if (!t) return;
+      text = t.slice(0, 30);
+      remember(text);
+      show();
+      run();
+    };
+    const mic = () => {
+      if (APP && NN.listen && NN.listen()) return;
+      window.nnVoice("", 1);
     };
     const later = () => {
       clearTimeout(timer);
@@ -1492,8 +1567,10 @@ const PAGES = {
         if (c === "clr") text = "";
         else if (c === "del") text = text.slice(0, -1);
         else if (c === "ime") {
-          input.value = text;
-          input.focus();
+          ime();
+          return;
+        } else if (c === "mic") {
+          mic();
           return;
         } else if (text.length < 20) text += c;
         show();
@@ -1504,6 +1581,7 @@ const PAGES = {
       if (e.keyCode === 13) {
         e.preventDefault();
         text = input.value.trim();
+        remember(text);
         input.blur();
         show();
         run();
@@ -1513,6 +1591,7 @@ const PAGES = {
     if (!MOB) input.addEventListener("blur", () => {
       if (input.value.trim() && input.value.trim() !== text) {
         text = input.value.trim();
+        remember(text);
         show();
         run();
       }
@@ -1526,6 +1605,7 @@ const PAGES = {
         if (e.keyCode === 13) {
           e.preventDefault();
           text = input.value.trim();
+          remember(text);
           input.blur();
           run();
         }
@@ -1542,6 +1622,10 @@ const PAGES = {
     F.set($(".skb .key"));
     if (text) run();
     else hot();
+    if (voiceNext) {
+      voiceNext = 0;
+      setTimeout(mic, 300);
+    }
   },
   history(tok) {
     const list = histAll();
@@ -1757,6 +1841,14 @@ document.addEventListener("keydown", (e) => {
     window.nnMenu();
   }
 });
+let voiceNext = 0;
+window.nnSearchKey = () => {
+  if (MOB) return;
+  if ($("#layer").classList.contains("on")) closeLayer();
+  voiceNext = 1;
+  if (route && route.name === "search") render("search");
+  else go("search");
+};
 window.nnMenu = () => {
   if (F.cur && F.cur._menu) F.cur._menu();
 };
