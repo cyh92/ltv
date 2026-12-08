@@ -1210,7 +1210,7 @@ function boot() {
   fit();
   if (cfg.get("fx", "1") === "0") document.body.classList.add("nofx");
   window.addEventListener("resize", fit);
-  $("#tabs").innerHTML = TABS.map(t => `<div class="tab f" data-k="${t[0]}">${t[1]}</div>`).join("");
+  $("#tabs").innerHTML = TABS.map(t => `<div class="tab f" role="button" data-k="${t[0]}">${t[1]}</div>`).join("");
   $$("#tabs .tab").forEach(t => {
     const open = hold => {
       const k = t.dataset.k, name = k in CHIPS ? "cat" : k, arg = k in CHIPS ? k : null;
@@ -1227,6 +1227,17 @@ function boot() {
     t._onfocus = () => { if (!(F.prev && F.prev.closest("#tabs"))) return; clearTimeout(open._t); open._t = setTimeout(() => { if (F.cur === t) open(true); }, 280); };
   });
   clock(); setInterval(clock, 20000);
+  // 电视：语音助手（无障碍）会「点」页面上写着「搜索」的地方再往搜索框填字，所以电视上也接点击
+  if (!MOB) {
+    $$("#tabs .tab").forEach(t => t.addEventListener("click", e => { e.stopPropagation(); F.set(t); t._ok(); }));
+    document.addEventListener("click", e => {
+      const el = e.target.closest ? e.target.closest(".f") : null;
+      if (!el || el.tagName === "INPUT" || el.closest("#tabs")) return;
+      const l = $("#layer");
+      if (l && l.classList.contains("on") && !el.closest("#layer")) return;
+      F.set(el); if (el._ok) el._ok();
+    });
+  }
   if (MOB) {
     fit();
     const pg = $("#page");
