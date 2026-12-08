@@ -92,6 +92,47 @@ public class MainActivity extends Activity {
         setContentView(web);
         web.requestFocus();
         web.loadUrl("file:///android_asset/web/index.html");
+        voice(queryOf(getIntent()));
+    }
+
+    // 语音助手说「搜索 XX」：从各种搜索 Intent 里取出词
+    static String queryOf(Intent in) {
+        if (in == null || in.getExtras() == null) return null;
+        String a = in.getAction();
+        if (a == null || Intent.ACTION_MAIN.equals(a)) return null;
+        Bundle x = in.getExtras();
+        String[] keys = {"query", "title", "keyword", "user_query"};
+        for (String k : keys) {
+            Object v = x.get(k);
+            if (v != null) { String t = String.valueOf(v).trim(); if (t.length() > 0) return t; }
+        }
+        return null;
+    }
+
+    @Override
+    protected void onNewIntent(Intent in) {
+        super.onNewIntent(in);
+        setIntent(in);
+        voice(queryOf(in));
+    }
+
+    // 网页没准备好就隔半秒再试，最多 20 秒
+    private void voice(final String q) {
+        if (q == null || web == null) return;
+        final int[] n = {0};
+        final Runnable[] r = new Runnable[1];
+        r[0] = new Runnable() {
+            public void run() {
+                if (web == null) return;
+                web.evaluateJavascript("window.nnVoice?(nnVoice(" + JSONObject.quote(q) + "),'1'):'0'", new ValueCallback<String>() {
+                    public void onReceiveValue(String v) {
+                        if (v != null && v.contains("1")) return;
+                        if (++n[0] < 40 && web != null) web.postDelayed(r[0], 500);
+                    }
+                });
+            }
+        };
+        web.post(r[0]);
     }
 
     private void js(final String code) {
@@ -271,6 +312,10 @@ public class MainActivity extends Activity {
                     }
                 });
             }
+            return true;
+        }
+        if (k == KeyEvent.KEYCODE_SEARCH) {  // 遥控器搜索键：直接到搜索页，焦点在搜索框
+            if (e.getAction() == KeyEvent.ACTION_UP) web.evaluateJavascript("window.nnVoice&&nnVoice('')", null);
             return true;
         }
         if (k == KeyEvent.KEYCODE_MENU && e.getAction() == KeyEvent.ACTION_UP) {

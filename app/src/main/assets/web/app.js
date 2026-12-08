@@ -701,6 +701,14 @@ window.nnRemote = function(act, v) {
     }
   });
 };
+window.nnVoice = function(q) {
+  afterSplash(() => {
+    F.hold = null;
+    stack.length = 0;
+    route = { name: "search", arg: q || void 0 };
+    render("search", q || void 0);
+  });
+};
 window.nnState = () => JSON.stringify({ n: SRC.list.length, from: SRC.from });
 window.nnResume = function() {
   if (window.nnBackFromPlay) try {

@@ -430,6 +430,10 @@ window.nnRemote = async function (act, v) {  // 手机/电脑通过局域网发�
   else if (act === "toast") { toast(v); }
   else if (act === "hist") { toast("观看记录已清除"); if (route && (route.name === "settings" || route.name === "history" || route.name === "home")) render(route.name); }
 };
+// 语音助手「搜索 XX」（任何页面）：等启动动画结束，直接进搜索页并搜；空词只打开搜索页
+window.nnVoice = function (q) {
+  afterSplash(() => { F.hold = null; stack.length = 0; route = { name: "search", arg: q || undefined }; render("search", q || undefined); });
+};
 window.nnState = () => JSON.stringify({ n: SRC.list.length, from: SRC.from });
 window.nnResume = function () {
   if (window.nnBackFromPlay) try { window.nnBackFromPlay(); } catch (e) {}
